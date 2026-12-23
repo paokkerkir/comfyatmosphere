@@ -1,5 +1,6 @@
 #include "config.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,8 +28,9 @@ namespace
         const auto it = g_overrides.find(Narrow(sec) + "." + Narrow(key));
         if (it != g_overrides.end())
         {
-            MultiByteToWideChar(CP_ACP, 0, it->second.c_str(), -1, buf, cap);
-            return kFromTune;
+            if (MultiByteToWideChar(CP_ACP, 0, it->second.c_str(), -1, buf, cap))
+                return kFromTune;
+            // An oversized override cannot be used. Fall back to the INI.
         }
         buf[0] = 0;
         GetPrivateProfileStringW(sec, key, L"", buf, cap, ini);
@@ -83,7 +85,14 @@ namespace
     {
         wchar_t buf[64];
         const ConfigSource src = ReadRaw(sec, key, ini, buf, 64);
-        const float v = src != kFromDefault ? static_cast<float>(_wtof(buf)) : dflt;
+        float v = dflt;
+        if (src != kFromDefault)
+        {
+            wchar_t* end = nullptr;
+            const float parsed = wcstof(buf, &end);
+            if (end != buf && std::isfinite(parsed))
+                v = parsed;
+        }
         char text[32];
         snprintf(text, sizeof(text), "%g", v);
         Note(sec, key, text, src);
@@ -515,6 +524,7 @@ void LoadSettings(const wchar_t* ini)
     s.water.trace       = Clamp(GetF(kWater, L"trace",     s.water.trace,     ini), 0.0f, 60.0f);
     s.water.debug       = GetI(kWater, L"debug", s.water.debug, ini);
     s.water.debugSkip   = GetI(kWater, L"debugSkip", s.water.debugSkip, ini);
+    s.depth.dxvkResolve = GetB(kDepth, L"dxvkResolve", s.depth.dxvkResolve, ini);
     s.depth.enabled     = GetB(kDepth, L"enabled", s.depth.enabled, ini);
     s.depth.seeThrough  = GetB(kDepth, L"seeThrough", s.depth.seeThrough, ini);
     s.depth.seeThroughNear = Clamp(GetF(kDepth, L"seeThroughNear", s.depth.seeThroughNear, ini), 0.0f, 50.0f);
@@ -611,6 +621,16 @@ void LoadSettings(const wchar_t* ini)
     s.sunShadows.slope      = Clamp(GetF(kSunShadows, L"slope",      s.sunShadows.slope,      ini), 0.0f, 1.0f);
     s.sunShadows.minGap     = Clamp(GetF(kSunShadows, L"minGap",     s.sunShadows.minGap,     ini), 0.0f, 20.0f);
     s.sunShadows.sunOffset  = Clamp(GetF(kSunShadows, L"sunOffset",  s.sunShadows.sunOffset,  ini), 0.0f, 2.0f);
+    s.sunShadows.aoStrength = Clamp(GetF(kSunShadows, L"aoStrength", s.sunShadows.aoStrength, ini), 0.0f, 200.0f);
+    // Older SSAO INIs used nonzero strength as the switch.
+    s.sunShadows.aoEnabled = GetI(kSunShadows, L"aoEnabled", s.sunShadows.aoStrength > 0.0f ? 1 : 0, ini) != 0;
+    if (!s.sunShadows.aoEnabled && s.sunShadows.aoStrength == 0.0f)
+        s.sunShadows.aoStrength = 80.0f;
+    s.sunShadows.aoRadius = Clamp(GetF(kSunShadows, L"aoRadius", s.sunShadows.aoRadius, ini), 0.1f, 5.0f);
+    s.sunShadows.aoBias = Clamp(GetF(kSunShadows, L"aoBias", s.sunShadows.aoBias, ini), 0.0f, 0.5f);
+    s.sunShadows.aoDistance = Clamp(GetF(kSunShadows, L"aoDistance", s.sunShadows.aoDistance, ini), 5.0f, 150.0f);
+    const int aoQuality = GetI(kSunShadows, L"aoQuality", s.sunShadows.aoQuality, ini);
+    s.sunShadows.aoQuality = aoQuality < 1 ? 1 : (aoQuality > 3 ? 3 : aoQuality);
     s.sunShadows.baked      = Clamp(GetF(kSunShadows, L"baked",      s.sunShadows.baked,      ini), 0.0f, 1.0f);
     s.sunShadows.leafShade  = Clamp(GetF(kSunShadows, L"leafShade",  s.sunShadows.leafShade,  ini), 0.0f, 1.0f);
     s.sunShadows.terrainShade = Clamp(GetF(kSunShadows, L"terrainShade", s.sunShadows.terrainShade, ini), 0.0f, 1.0f);

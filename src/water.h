@@ -20,11 +20,11 @@ struct WaterChunk
 bool WaterWanted();   // the foam draws this frame
 // Before the client's draw of a water chunk: the first call of a frame copies the depth under the water.
 void WaterBeforeDraw(IDirect3DDevice9* dev, const WaterChunk& c);
-// Whether the client's own draw of the chunk is left out this frame: our pass covers it entirely (see water.cpp).
-bool WaterHidesGame();
+// The custom surface supplies depth. The client's flat water stays underneath as a colour fallback.
+bool WaterReplacesSurface();
 // Whether the liquid texture bound at stage 0 is water's: blue or grey, not lava's red or slime's green.
 // Read once a texture, from its smallest level.
-bool WaterTextureIsWater(IDirect3DDevice9* dev);
+bool WaterTextureIsWater(IDirect3DDevice9* dev, bool patchOnly = false);
 // A pixel shader of one flat colour, for the debug view of the game's own liquid: red for water, magenta else.
 IDirect3DPixelShader9* WaterFlatShader(IDirect3DDevice9* dev, bool water);
 // After it: the chunk is held for the foam over it, drawn with the rest of the run by WaterFlush (2026-10-11).

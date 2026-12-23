@@ -170,6 +170,7 @@ namespace
                 kCloudHideOriginal, kCloudDynamicSun, kCloudDayEnabled, kCloudColorSource,
                 kNightDarknessOn, kNightSky, kNightWeatherCompat, kNightIndoors,
                 kNightDusk, kNightDawn, kNightFade,
+                kAOEnabled, kAOStrength, kAORadius, kAOBias, kAODistance, kAOQuality,
 #define CLOUD_ENUM(key, field, ini, lo, hi) kCloudExtra##key,
                 CLOUD_FLOAT_CONTROLS(CLOUD_ENUM)
 #undef CLOUD_ENUM
@@ -398,6 +399,7 @@ namespace
         "comfyNightDusk",
         "comfyNightDawn",
         "comfyNightFade",
+        "comfyAOEnabled", "comfyAOStrength", "comfyAORadius", "comfyAOBias", "comfyAODistance", "comfyAOQuality",
 #define CLOUD_NAME(key, field, ini, lo, hi) "comfyCloud" #key,
         CLOUD_FLOAT_CONTROLS(CLOUD_NAME)
 #undef CLOUD_NAME
@@ -472,6 +474,8 @@ namespace
     bool     g_checked  = false;    // the function heads matched this WoW.exe
     double   g_luaSince = 0.0;      // when the Lua state was first seen, 0 while it is not there
     double   g_nextPoll = 0.0;
+    void*    g_graphicsRequest = nullptr;
+    unsigned g_initialGraphicsRequest = 0;
     void*    g_tune     = nullptr;  // comfyTune, the /atmos command
     char     g_tuneLast[256] = {};
     std::deque<std::string> g_tuneText;   // names and values given to Register, kept for good
@@ -747,6 +751,12 @@ namespace
         case kNightDusk:          snprintf(out, cap, "%.0f", s.night.dusk); break;                  // hour
         case kNightDawn:          snprintf(out, cap, "%.0f", s.night.dawn); break;                  // hour
         case kNightFade:          snprintf(out, cap, "%.0f", s.night.fade * 60.0f); break;          // minutes
+        case kAOEnabled: snprintf(out, cap, "%d", s.sunShadows.aoEnabled ? 1 : 0); break;
+        case kAOStrength: snprintf(out, cap, "%.6g", s.sunShadows.aoStrength); break;
+        case kAORadius: snprintf(out, cap, "%.6g", s.sunShadows.aoRadius); break;
+        case kAOBias: snprintf(out, cap, "%.6g", s.sunShadows.aoBias); break;
+        case kAODistance: snprintf(out, cap, "%.6g", s.sunShadows.aoDistance); break;
+        case kAOQuality: snprintf(out, cap, "%d", s.sunShadows.aoQuality); break;
 #define CLOUD_DEFAULT(key, field, ini, lo, hi) case kCloudExtra##key: snprintf(out, cap, "%.6g", s.field); break;
         CLOUD_FLOAT_CONTROLS(CLOUD_DEFAULT)
 #undef CLOUD_DEFAULT
@@ -1018,6 +1028,12 @@ namespace
         if (s.clouds.style == 1 && c[kCloudDayEnabled].seen &&
             (c[kCloudDayEnabled].value != 0.0f) != (s.clouds.dayTransparency != 0))
             s.clouds.dayTransparency = c[kCloudDayEnabled].value != 0.0f ? 1 : 0;
+        if (c[kAOEnabled].seen) s.sunShadows.aoEnabled = c[kAOEnabled].value != 0.0f;
+        if (c[kAOStrength].seen) s.sunShadows.aoStrength = Clamp(c[kAOStrength].value, 0.0f, 200.0f);
+        if (c[kAORadius].seen) s.sunShadows.aoRadius = Clamp(c[kAORadius].value, 0.1f, 5.0f);
+        if (c[kAOBias].seen) s.sunShadows.aoBias = Clamp(c[kAOBias].value, 0.0f, 0.5f);
+        if (c[kAODistance].seen) s.sunShadows.aoDistance = Clamp(c[kAODistance].value, 5.0f, 150.0f);
+        if (c[kAOQuality].seen) s.sunShadows.aoQuality = static_cast<int>(Clamp(c[kAOQuality].value, 1.0f, 3.0f) + 0.5f);
 #define CLOUD_APPLY(key, field, ini, lo, hi) if (c[kCloudExtra##key].seen) s.field = Clamp(c[kCloudExtra##key].value, lo, hi);
         CLOUD_FLOAT_CONTROLS(CLOUD_APPLY)
 #undef CLOUD_APPLY
@@ -1243,6 +1259,13 @@ namespace
             g_timeShown = registerFn("comfyTimeShown", nullptr, 0, g_tuneText.back().c_str(), nullptr, kCategory, 0,
                                      nullptr);
         }
+        g_graphicsRequest = lookup("comfyGxPrepare");
+        if (!g_graphicsRequest)
+            g_graphicsRequest = registerFn("comfyGxPrepare", nullptr, 0, "0", nullptr, kCategory, 0, nullptr);
+        // Ignore an archived request on initial registration. Lua will issue
+        // a new, distinct request only when the user explicitly applies video.
+        if (g_graphicsRequest)
+            g_initialGraphicsRequest = CVarsGraphicsRequest();
         g_tune = lookup("comfyTune");
         if (!g_tune)
             g_tune = registerFn("comfyTune", nullptr, 0, "", nullptr, kCategory, 0, nullptr);
@@ -1253,6 +1276,36 @@ namespace
     }
 }
 
+unsigned CVarsGraphicsRequest()
+{
+    DWORD str = 0;
+    char value[16] = {};
+    if (!g_graphicsRequest || !SafeCopy(reinterpret_cast<uintptr_t>(g_graphicsRequest) + 0x20, &str, 4)
+        || !str || !SafeString(str, value, sizeof(value)))
+        return 0;
+    if (value[0] == '0')
+    {
+        g_initialGraphicsRequest = 0;
+        return 0;
+    }
+    char* end = nullptr;
+    const unsigned id = strtoul(value, &end, 10);
+    return end != value && !*end && id != g_initialGraphicsRequest && id <= 1000000 ? id : 0;
+}
+
+// A fresh reply per restart, as for comfyTune. Lua checks it on the next update.
+void CVarsGraphicsReady(unsigned request)
+{
+    char name[48];
+    snprintf(name, sizeof(name), "comfyGxReady%u", request);
+    const auto lookup = reinterpret_cast<LookupFn>(kLookup + Slide());
+    if (lookup(name))
+        return;
+    g_tuneText.push_back(name);
+    const auto registerFn = reinterpret_cast<RegisterFn>(kRegister + Slide());
+    registerFn(g_tuneText.back().c_str(), nullptr, 0, "1", nullptr, kCategory, 0, nullptr);
+}
+
 void CVarsAfterLoad(bool externalEdit)
 {
     if (externalEdit && g_ready)
@@ -1260,7 +1313,7 @@ void CVarsAfterLoad(bool externalEdit)
         for (int k = 0; k < kKnobs; ++k)
         {
             Slot& slot = g_slots[k];
-            if (!slot.seen && !slot.blocked)
+            if (!slot.polled)
                 continue;
             char before[32], after[32];
             DefaultFor(k, g_base, before, sizeof(before));
@@ -1326,7 +1379,8 @@ bool CVarsPoll()
         if (!s.cvar || !SafeCopy(reinterpret_cast<uintptr_t>(s.cvar) + 0x20, &str, 4) || !str ||
             !SafeString(str, buf, sizeof(buf)))
             continue;
-        if (!s.polled)
+        const bool firstRead = !s.polled;
+        if (firstRead)
         {
             s.polled = true;
             strcpy_s(s.last, buf);
@@ -1335,18 +1389,22 @@ bool CVarsPoll()
             if (strcmp(buf, dflt) == 0)
                 continue;   // Untouched default: preserve exact raw INI value (fractions, nearRange=0, etc.).
         }
-        if ((s.seen || s.blocked) && strcmp(buf, s.last) == 0)
+        else if (strcmp(buf, s.last) == 0)
             continue;
         if (s.blocked && strcmp(buf, s.sync) == 0)
         {
             strcpy_s(s.last, buf);
             continue;
         }
-        if (s.seen || s.blocked)
+        char* end = nullptr;
+        const float parsed = strtof(buf, &end);
+        if (end == buf || !std::isfinite(parsed))
+            continue;
+        if (!firstRead)
             s.changeSeq = ++g_changeSeq;
         s.blocked = false;
         strcpy_s(s.last, buf);
-        s.value = static_cast<float>(atof(buf));
+        s.value = parsed;
         s.seen = true;
         changed = true;
         Log("--- control: %s = %s ---", kNames[k], buf);

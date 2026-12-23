@@ -121,6 +121,7 @@ struct AaSettings
 // A readable depth buffer (depth.cpp), which the volumetric light reads. Off unless enabled.
 struct DepthSettings
 {
+    bool dxvkResolve = true;  // Vulkan fallback for rejected MSAA INTZ resolves
     bool  enabled   = true;
     // A see-through model writes no depth (2026-09-30). A stealthed lion is drawn blended but writing depth,
     // so the sun shadows and the volumetric light, which read depth, shaded and lit its outline and gave it
@@ -336,6 +337,12 @@ struct SunShadowSettings
                                   // a model it made patches where the arm shades the body
     float softness   = 2.0f;      // how far apart the nine taps of the soft edge are, in map texels.
                                   // Each tap blends four texels, so 0 is sharp but not stepped
+    bool aoEnabled = true;
+    float aoStrength = 80.0f; // SSAO percentage, zero skips the extra draw
+    float aoRadius = 3.4f;
+    float aoBias = 0.10f;
+    float aoDistance = 120.0f;
+    int aoQuality = 3;
     float baked      = 0.0f;      // 0..1: how much of the terrain's own baked shadow is kept while these
                                   // draw (terrainshade.cpp). It points one way at every hour. Back in
                                   // full as they fade at dusk

@@ -413,13 +413,14 @@ namespace
     // Each distinct (state, value) the client sends is logged once. It re-sends fog many times a frame,
     // switching between the zone colour and black, so logging every change filled the cap in 5 frames.
     std::set<std::pair<DWORD, DWORD>> g_seenValues;
+    IDirect3DPixelShader9* g_psClient = nullptr;   // original shader for GameGlowOnSwitch
     void*    g_vshader    = nullptr;
     uint32_t g_frameDraws = 0;       // every draw this frame, probe or not; see hkSetTransform
     D3DMATRIX g_world     = {};      // last world/view/projection, unfiltered, for the probe's sky dump
     bool      g_skyPhase   = true;    // until the frame's first depth-writing draw (see IsCloudDraw)
     bool      g_skySunSeen = false;   // this frame's sky drew a sun or moon sprite (NoteSkySun)
     bool      g_skyGradSeen = false;  // sky gradient dome seen (tolerates early weapon-swap depth writes before sky)
-    int       g_skyEarlyZ  = 0;
+    constexpr uint32_t kSkyDrawLimit = 48;
     bool      g_cloudsDone = false;   // this frame's sky has had our clouds, or the game's (IsCloudDraw)
     D3DMATRIX g_viewAll   = {};
     D3DMATRIX g_projAll   = {};
@@ -430,9 +431,11 @@ namespace
     // dozen draws, the sky and a bird; under 16 the switch did not count, no effect was drawn that frame, and a small
     // turn of the camera made the whole screen darker or lighter as the count crossed it (2026-10-16, the owner, in
     // Westfall: "no world end found" in 591 of 775 frames).
+    bool g_waitForPresent = false;
+    bool g_inWorld = false;   // sampled at BeginScene, stable until Present
     bool WorldBegun()
     {
-        return g_frameDraws >= static_cast<uint32_t>(g_cfg.minWorldDraws) || !g_skyPhase;
+        return g_inWorld && (g_frameDraws >= static_cast<uint32_t>(g_cfg.minWorldDraws) || !g_skyPhase);
     }
 
     UINT VertsForPrims(D3DPRIMITIVETYPE prim, UINT primCount)
@@ -576,7 +579,7 @@ namespace
     HRESULT STDMETHODCALLTYPE hkSetVertexShaderConstantF(IDirect3DDevice9* dev, UINT reg, const float* data,
                                                          UINT count)
     {
-        if (g_inPass)
+        if (g_inPass || g_waitForPresent)
             return g_oSetVSConstF(dev, reg, data, count);   // our own passes: no fog remap, no recording
         RecordConstants(reg, data, count);
         GrassConstants(reg, data, count);   // the client's values, put back after each grass draw
@@ -1168,51 +1171,95 @@ namespace
     // cannot come back as the new one's.
     IDirect3DDevice9* g_seenDev = nullptr;   // compared only; not referenced
 
+    DWORD g_renderThread = 0;
+    IDirect3DDevice9* g_presentedDev = nullptr; // identity only, invalidated on every reset/create
+    unsigned g_preparedRequest = 0;
+    // The client may replace the HWND as well as the device during RestartGx.
+    // Wait for the new swapchain's first successful Present before rebuilding effects.
+    void ReleaseRenderer(IDirect3DDevice9* resetting, bool restoreDepth = false)
+    {
+        g_waitForPresent = true;
+        g_presentedDev = nullptr;
+        g_inWorld = false;
+        g_lastPersp = false;
+        g_frameDraws = 0;
+        g_skyPhase = true;
+        g_bbArmed = nullptr;
+        if (restoreDepth)
+            DepthDetach(resetting); // waiting flag makes SetDepthStencilSurface pass straight through
+        else
+            DepthReset(resetting);
+        ShadowReset();
+        VolumeReset();
+        RaysReset();
+        CoverReset();
+        BenchReset();
+        LampsReset();
+        LampGlowReset();
+        SunShadowsReset();
+        BodyMaskReset();
+        TerrainShadeReset();
+        GameGlowReset();
+        WaterReset();
+        GradeReset();
+        AaReset();
+        SunDotReset();
+        CloudsReset();
+        ForgetMistTextures();
+        BeaconReset();
+        GrassReset();
+        TextProtectionReset();
+        MapTerrainRelease();
+        g_waterPs.clear();
+        g_fog       = ClientFog();
+        g_haveWorldFog = false;
+        g_haveWorldFogColor = false;
+        g_haveLastFogColor = false;
+        g_fogTallyN = 0;
+        g_fogEnable = 0;
+        g_psClient  = nullptr;
+        g_vshader   = nullptr;
+        g_worldRt   = nullptr;
+        g_worldEnded     = false;
+        g_volumePending  = false;
+        g_raysArmed      = false;
+        g_raysDone       = false;
+    }
+
     void CheckDevice(IDirect3DDevice9* dev)
     {
-        if (dev == g_seenDev)
+        if (g_waitForPresent || dev == g_seenDev)
             return;
         if (g_seenDev)
         {
-            Log("device changed from %p to %p: everything made on the old one is released", g_seenDev, dev);
-            DepthReset(nullptr);   // nothing is called on the old device
-            ShadowReset();
-            VolumeReset();
-            RaysReset();
-            CoverReset();
-            BenchReset();
-            LampsReset();
-            LampGlowReset();
-            SunShadowsReset();
-            BodyMaskReset();
-            TerrainShadeReset();
-            GameGlowReset();
-            WaterReset();
-            GradeReset();
-            AaReset();
-        SunDotReset();
-            CloudsReset();
-            ForgetMistTextures();
-            BeaconReset();
-            GrassReset();
-            TextProtectionReset();
-            MapTerrainRelease();
-            g_waterPs.clear();
-            g_fog       = ClientFog();
-            g_haveWorldFog = false;
-            g_haveWorldFogColor = false;
-            g_haveLastFogColor = false;
-            g_fogTallyN = 0;
-            g_fogEnable = 0;
-            g_vshader   = nullptr;
-            g_worldRt   = nullptr;
-            g_worldEnded     = false;
-            g_volumePending  = false;
-            g_raysArmed      = false;
-            g_raysDone       = false;
+            g_seenDev = nullptr;
+            ReleaseRenderer(nullptr);
+            return;
         }
         g_seenDev = dev;
+        g_renderThread = GetCurrentThreadId();
         ReportDevice(dev);
+    }
+
+    decltype(IDirect3D9Vtbl::CreateDevice) g_oCreateDevice = nullptr;
+    HRESULT STDMETHODCALLTYPE hkCreateDevice(IDirect3D9* api, UINT adapter, D3DDEVTYPE type,
+        HWND window, DWORD flags, D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** result)
+    {
+        // RestartGx can replace the device without Reset. Avoid retaining two
+        // generations of GPU resources in the 32-bit process during creation.
+        // A new game window invalidates comparisons with the previous focus HWND.
+        // Ignore small helper devices and worker-thread probes.
+        const bool display = pp && type == D3DDEVTYPE_HAL &&
+            (!pp->BackBufferWidth || pp->BackBufferWidth >= 640) &&
+            (!pp->BackBufferHeight || pp->BackBufferHeight >= 480);
+        if (display && GetCurrentThreadId() == g_renderThread && (g_seenDev || g_waitForPresent) && !g_inPass)
+        {
+            g_seenDev = nullptr;
+            g_presentedDev = nullptr;
+            if (!g_waitForPresent)
+                ReleaseRenderer(nullptr);
+        }
+        return g_oCreateDevice(api, adapter, type, window, flags, pp, result);
     }
 
     // The first call of a frame's rendering: the readable depth buffer goes in, and the shadow
@@ -1221,10 +1268,31 @@ namespace
     {
         // The chosen time first: the last chance to put it in place before the sky is drawn, and before the sun
         // and the night read the clock.
-        TimeApply("BeginScene");
+        // A temporary device can Present during a restart. Only resume at
+        // a new scene on the device that presented after the restart ended.
+        if (g_waitForPresent && dev == g_presentedDev && !g_preparedRequest)
+        {
+            g_waitForPresent = false;
+            g_presentedDev = nullptr;
+            g_seenDev = nullptr;
+        }
         CheckDevice(dev);
+        if (g_waitForPresent)
+            return g_oBeginScene(dev);
+        TimeApply("BeginScene");
         if (!g_inPass)
         {
+            // Character selection also draws a perspective scene, and the camera
+            // can still hold the last map's coordinates after logout.
+            const bool inWorld = ClientInWorld();
+            if (g_inWorld && !inWorld)
+            {
+                g_worldRt = g_bbArmed = nullptr;
+                g_haveWorldFog = g_haveWorldFogColor = g_haveLastFogColor = false;
+                g_raysArmed = g_volumePending = false;
+                CloudsLeaveWorld();
+            }
+            g_inWorld = inWorld;
             // [depth] seeThroughNear: the camera this near your character means the client may be fading it.
             // On a ship the player is not read (ClientPlayer), so this is left off, as before.
             float cam[3], pl[3];
@@ -1241,8 +1309,8 @@ namespace
             DepthBeginScene(dev);
             if (!g_worldEnded)
             {
-                ShadowSetPhase(VolumeLightActive(), VolumeActive());
-                LampsSetTracking(LampGlowWantsLights());
+                ShadowSetPhase(g_inWorld && VolumeLightActive(), g_inWorld && VolumeActive());
+                LampsSetTracking(g_inWorld && LampGlowWantsLights());
             }
         }
         return g_oBeginScene(dev);
@@ -1252,7 +1320,7 @@ namespace
     HRESULT STDMETHODCALLTYPE hkSetDepthStencilSurface(IDirect3DDevice9* dev, IDirect3DSurface9* s)
     {
         CheckDevice(dev);
-        return g_oSetDS(dev, g_inPass ? s : DepthSubstitute(dev, s));
+        return g_oSetDS(dev, (g_inPass || g_waitForPresent) ? s : DepthSubstitute(dev, s));
     }
 
     // The hot reload (2026-10-09). comfyhot.dll (tools\wow-test-tool, test clients only) loads a copy of this DLL,
@@ -1352,6 +1420,30 @@ namespace
             static_cast<unsigned>(slots));
     }
 
+    HRESULT PresentFrame(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty)
+    {
+        const HRESULT hr = g_oPresent(dev, src, dst, wnd, dirty);
+        if (hr != D3D_OK || GetCurrentThreadId() != g_renderThread)
+            return hr;
+
+        const unsigned request = CVarsGraphicsRequest();
+        if (request && request != g_preparedRequest)
+        {
+            g_preparedRequest = request;
+            if (!g_waitForPresent)
+                ReleaseRenderer(dev, true);
+            g_seenDev = nullptr;
+            g_presentedDev = nullptr;
+            CVarsGraphicsReady(request);
+        }
+        if (g_waitForPresent && !request)
+        {
+            g_preparedRequest = 0;
+            g_presentedDev = dev;
+        }
+        return hr;
+    }
+
     HRESULT STDMETHODCALLTYPE hkPresent(IDirect3DDevice9* dev, const RECT* src, const RECT* dst,
                                         HWND wnd, const RGNDATA* dirty)
     {
@@ -1363,10 +1455,15 @@ namespace
             SetEvent(g_hotDone);
             return present(dev, src, dst, wnd, dirty);
         }
+        CheckDevice(dev);
+        if (g_waitForPresent)
+        {
+            ClientFrameEnd();
+            return PresentFrame(dev, src, dst, wnd, dirty);
+        }
         TimeScanTick();
         TextProtectionBeginFrame(dev);
         TimeApply("Present");
-        CheckDevice(dev);
         StartupFrame(g_raysDone || g_raysArmed || g_worldEnded);   // the start-up measurement (2026-10-06)
         // Between captures, so the pass's own draws and state changes never show up in a probe.
         // Armed but never fired: nothing was drawn to the back buffer after the world (UI hidden, say),
@@ -1386,12 +1483,12 @@ namespace
         if (g_cfg.rays.placement == 1)             // over the finished frame, UI included
         {
             BenchSectionBegin(dev, kBenchRays);
-            const bool drawn = RaysPresent(dev);
+            const bool drawn = RaysPresent(dev, g_inWorld);
             BenchSectionEnd(dev, kBenchRays, drawn);
         }
         else
         {
-            RaysPresent(dev);                      // ends the frame for the rays
+            RaysPresent(dev, g_inWorld);                      // ends the frame for the rays
         }
         g_inPass = false;
         g_raysArmed = false;
@@ -1458,7 +1555,6 @@ namespace
             last = now;
         }
         ShadowFrameEnd();
-        ClientFrameEnd();
         VolumeFrameEnd();
         LampsFrameEnd();
         BodyMarkFrameEnd(dev);
@@ -1466,7 +1562,8 @@ namespace
         GrassFrameEnd();
         LightsFrame();
         WeatherFrameEnd();
-        CloudsFrameEnd();
+        if (g_inWorld)
+            CloudsFrameEnd();
         MistFileReady();   // the rain mist's texture asked of the loader until it is read
         SplashFileReady(); // and the rain splash's
         g_frameDraws = 0;
@@ -1476,7 +1573,6 @@ namespace
         g_skyPhase   = true;
         g_skySunSeen = false;
         g_skyGradSeen = false;
-        g_skyEarlyZ  = 0;
         g_cloudsDone = false;
         SunFrameStart();
 
@@ -1582,53 +1678,33 @@ namespace
             }
             Log("--- begin frame %llu capture ---", g_frame);
         }
-        return g_oPresent(dev, src, dst, wnd, dirty);
+        // Water cleanup and stats above also query the player. Invalidate last,
+        // so those reads cannot cache a logged-out object for the next scene.
+        ClientFrameEnd();
+        return PresentFrame(dev, src, dst, wnd, dirty);
     }
 
     // Reset puts every render state back to its default, and the client sets what it needs again
     // afterwards, so the mirror goes back to defaults too, rather than re-pushing stale values.
     HRESULT STDMETHODCALLTYPE hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp)
     {
-        CheckDevice(dev);
-        g_worldRt = nullptr;   // the client makes its targets again
-        DepthReset(dev);   // Reset fails outright while any D3DPOOL_DEFAULT object is alive
-        ShadowReset();
-        VolumeReset();
-        RaysReset();
-        CoverReset();
-        BenchReset();
-        LampsReset();
-        LampGlowReset();
-        SunShadowsReset();
-        BodyMaskReset();
-        TerrainShadeReset();
-        GameGlowReset();
-        WaterReset();
-        GradeReset();
-        AaReset();
-        SunDotReset();
-        CloudsReset();
-        ForgetMistTextures();
-        BeaconReset();
-        GrassReset();
-        TextProtectionReset();
-        const HRESULT hr = g_oReset(dev, pp);
-        if (SUCCEEDED(hr))
+        // The addon may already have returned the original depth surface.
+        // Never run teardown twice or inspect an intermediate swapchain.
+        g_presentedDev = nullptr;
+        if (!g_waitForPresent)
         {
-            g_fog      = ClientFog();
-            g_haveWorldFog = false;
-            g_haveWorldFogColor = false;
-            g_haveLastFogColor = false;
-            g_fogTallyN = 0;
-            g_fogEnable = 0;
-            g_vshader  = nullptr;
-            Log("device reset: fog mirror cleared");
+            CheckDevice(dev);
+            if (!g_waitForPresent)
+                ReleaseRenderer(dev);
         }
-        return hr;
+        g_seenDev = nullptr;
+        return g_oReset(dev, pp);
     }
 
     HRESULT STDMETHODCALLTYPE hkSetRenderState(IDirect3DDevice9* dev, D3DRENDERSTATETYPE st, DWORD value)
     {
+        if (g_waitForPresent)
+            return g_oSetRS(dev, st, value);
         switch (st)
         {
         case D3DRS_FOGSTART:
@@ -1637,7 +1713,7 @@ namespace
 
         case D3DRS_FOGEND:
             g_fog.end = value; g_fog.haveEnd = true;
-            if (!g_worldEnded && D2F(value) > 2.0f)
+            if (g_inWorld && !g_worldEnded && D2F(value) > 2.0f)
             {
                 g_worldFogEnd   = value;
                 g_worldFogStart = g_fog.start;
@@ -1651,7 +1727,7 @@ namespace
 
         case D3DRS_FOGCOLOR:
             g_fog.color = value; g_fog.haveColor = true;
-            if (!g_worldEnded && (value & 0xFFFFFF) != 0)
+            if (g_inWorld && !g_worldEnded && (value & 0xFFFFFF) != 0)
             {
                 g_lastFogColor = value;
                 g_haveLastFogColor = true;
@@ -1680,7 +1756,6 @@ namespace
     // copy scaled v0.z down and mixed in the first texture, a DXT3 whose colour is yellow under its clear part, and
     // the sprite's whole quad was added. The client may leave a shader bound across the switch without setting it
     // again, so the switch itself puts the right one in place (hkSetTransform).
-    IDirect3DPixelShader9* g_psClient = nullptr;   // the client's last pixel shader, before any swap; compared only
     float GameGlowScale()
     {
         return g_cfg.master ? g_cfg.colour.gameGlow * 0.01f : 1.0f;
@@ -1710,7 +1785,7 @@ namespace
     HRESULT STDMETHODCALLTYPE hkSetTransform(IDirect3DDevice9* dev, D3DTRANSFORMSTATETYPE st, const D3DMATRIX* m)
     {
         CheckDevice(dev);
-        if (g_inPass)
+        if (g_inPass || !g_inWorld)
             return g_oSetTransform(dev, st, m);   // our passes' own transforms: not the client's camera
         SunSetTransform(st, m);
         if (st == D3DTS_WORLD && m)
@@ -1754,7 +1829,7 @@ namespace
     // (terrainshade.cpp). What is kept follows the sun shadows' share, so it is back in full at dusk.
     HRESULT STDMETHODCALLTYPE hkSetPixelShader(IDirect3DDevice9* dev, IDirect3DPixelShader9* sh)
     {
-        if (!g_inPass && sh)
+        if (g_inWorld && !g_inPass && sh)
         {
             g_psClient = sh;
             const float share = g_cfg.master ? SunShadowsShare() : 0.0f;
@@ -1768,6 +1843,8 @@ namespace
 
     HRESULT STDMETHODCALLTYPE hkSetVertexShader(IDirect3DDevice9* dev, IDirect3DVertexShader9* sh)
     {
+        if (g_waitForPresent)
+            return g_oSetVS(dev, sh);
         g_vshader = sh;
         DumpShader(sh);
         return g_oSetVS(dev, sh);
@@ -2177,6 +2254,8 @@ namespace
     HRESULT STDMETHODCALLTYPE hkSetRenderTarget(IDirect3DDevice9* dev, DWORD idx, IDirect3DSurface9* s)
     {
         CheckDevice(dev);
+        if (g_waitForPresent)
+            return g_oSetRT(dev, idx, s);
         FlushWater(dev);
         // With Full Screen Glow the world is drawn into its own render target, and the first switch away
         // from it, still under the world's perspective projection, is where the world ends.
@@ -2197,6 +2276,8 @@ namespace
                                             IDirect3DSurface9* dst, const RECT* dr, D3DTEXTUREFILTERTYPE f)
     {
         CheckDevice(dev);
+        if (g_waitForPresent)
+            return g_oStretchRect(dev, src, sr, dst, dr, f);
         FlushWater(dev);
         if (g_probe.active && !g_inPass)
             Log("  [draw %4u] StretchRect     %p -> %p", g_probe.draws, src, dst);
@@ -2287,7 +2368,7 @@ namespace
                           bool indexed = false, UINT first = 0, UINT nv = 0, const void* upData = nullptr)
     {
         // Not the portrait's draws before the sky (SmallViewport): the sky's phase ends by the count too.
-        if (!g_skyPhase || g_inPass || !SmallViewport(dev))
+        if (!g_inPass && (!g_skyPhase || !SmallViewport(dev)))
             g_frameDraws++;
         if (!g_worldEnded && !g_inPass && g_fogEnable && g_fog.haveColor && (g_fog.color & 0xFFFFFF))
             FogColourDraw(g_fog.color, pc);
@@ -2322,7 +2403,8 @@ namespace
         // fade (2026-10-03: a moon 10 degrees up was drawn so, not matched, and let go while still in the sky).
         // The place is the sprite's camera offset, not its corners, so either shape gives the same place.
         const bool quad = pc == 2 && nv == 4, cut = pc == 4 && nv == 6;
-        if (!g_skyPhase || g_inPass || g_frameDraws >= 48 || prim != D3DPT_TRIANGLESTRIP || !(quad || cut))
+        if (!g_skyPhase || g_inPass || g_frameDraws >= kSkyDrawLimit ||
+            prim != D3DPT_TRIANGLESTRIP || !(quad || cut) || SmallViewport(dev))
             return;
 
         for (int r = 0; r < 3; ++r)
@@ -2363,14 +2445,14 @@ namespace
     // The lamp probe (lamps.cpp): the client's lights and its world draws, while a window is open.
     HRESULT STDMETHODCALLTYPE hkSetLight(IDirect3DDevice9* dev, DWORD index, const D3DLIGHT9* light)
     {
-        if (!g_inPass)
+        if (!g_inPass && !g_waitForPresent)
             LampsSetLight(index, light, !g_worldEnded);
         return g_oSetLight(dev, index, light);
     }
 
     HRESULT STDMETHODCALLTYPE hkLightEnable(IDirect3DDevice9* dev, DWORD index, BOOL on)
     {
-        if (!g_inPass)
+        if (!g_inPass && !g_waitForPresent)
             LampsLightEnable(index, on);
         return g_oLightEnable(dev, index, on);
     }
@@ -2751,6 +2833,8 @@ namespace
 
     HRESULT STDMETHODCALLTYPE hkDrawPrimitive(IDirect3DDevice9* dev, D3DPRIMITIVETYPE prim, UINT sv, UINT pc)
     {
+        if (!g_inWorld)
+            return g_oDrawPrim(dev, prim, sv, pc);
         HookTimer timer;
         FlushWater(dev);
         if (HiddenTexture(dev, pc))
@@ -2878,10 +2962,11 @@ namespace
         return off;
     }
 
-    bool ReadSkyDrawColor(IDirect3DDevice9* dev, UINT first, UINT nv, float rgb[3])
+    bool ReadSkyDrawColor(IDirect3DDevice9* dev, UINT first, UINT nv, float rgb[3], int off = -1)
     {
         DWORD fvf = 0;
-        const int off = SkyColorOffset(dev, fvf);
+        if (off < 0)
+            off = SkyColorOffset(dev, fvf);
         if (off < 0)
             return false;
         IDirect3DVertexBuffer9* vb = nullptr;
@@ -2935,13 +3020,11 @@ namespace
             return false;
         DWORD zwrite = 1;
         dev->lpVtbl->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zwrite);
-        if (zwrite && !g_skyGradSeen && g_skyEarlyZ < 64)
-        {
-            // Sheathing/unsheathing a weapon can trigger an early depth-writing draw before the sky gradient.
-            ++g_skyEarlyZ;
+        // Ignore weapon swaps before the sky. A missing dome must not extend the sky
+        // past the draw limit on depth writes while a blended draw would end it.
+        if (zwrite && !g_skyGradSeen && !g_skySunSeen && g_frameDraws < kSkyDrawLimit)
             return false;
-        }
-        if (zwrite || g_frameDraws >= 48)      // 16 until the night sky's dozen extra draws (see NoteSkySun)
+        if (zwrite || g_frameDraws >= kSkyDrawLimit)
         {
             g_skyPhase = false;
             // A sky with no cloud layer (clouds.cpp): ours at its end, before the world (when layer == 1).
@@ -2978,7 +3061,7 @@ namespace
                 if (CloudsWantSkyGradientSample())
                 {
                     float rgb[3];
-                    if (ReadSkyDrawColor(dev, first, nv, rgb))
+                    if (ReadSkyDrawColor(dev, first, nv, rgb, off))
                         CloudsNoteSkyGradient(rgb);
                 }
             }
@@ -3055,11 +3138,19 @@ namespace
             return kNotLiquid;
         IDirect3DPixelShader9* ps = nullptr;
         dev->lpVtbl->GetPixelShader(dev, &ps);
-        if (!ps)
-            return kNotLiquid;
-        ps->lpVtbl->Release(ps);
         DWORD fvf = 0;
         dev->lpVtbl->GetFVF(dev, &fvf);
+        if (!ps)
+        {
+            // Fixed-function texture stages have no shader identity to learn.
+            // Require both the liquid geometry and a matching patch-W mip.
+            if (fvf == 0x212 && nv == 81 && WaterTextureIsWater(dev, true))
+                return kWater;
+            if (fvf == 0x152 && WaterTextureIsWater(dev, true))
+                return kCityWater;
+            return kNotLiquid;
+        }
+        ps->lpVtbl->Release(ps);
         if (fvf == 0x212 && nv == 81)
         {
             if (g_waterPs.size() < 16 && g_waterPs.insert(ps).second)
@@ -3183,6 +3274,8 @@ namespace
     HRESULT STDMETHODCALLTYPE hkDrawIndexedPrimitive(IDirect3DDevice9* dev, D3DPRIMITIVETYPE prim, INT bvi,
                                                      UINT mvi, UINT nv, UINT si, UINT pc)
     {
+        if (!g_inWorld)
+            return g_oDrawIdxPrim(dev, prim, bvi, mvi, nv, si, pc);
         HookTimer timer;
         // The water's held chunks (water.cpp, WaterFlush): drawn before the first draw after them that is not water.
         if (!g_inPass && WaterPending())
@@ -3334,7 +3427,7 @@ namespace
                     g_inPass = true;
                     WaterBeforeDraw(dev, chunk);
                     g_inPass = false;
-                    if (WaterHidesGame())
+                    if (WaterReplacesSurface())
                         return S_OK;
                 }
                 IDirect3DPixelShader9* flat = WaterFlatShader(dev, isWater);
@@ -3358,10 +3451,13 @@ namespace
                 WaterBeforeDraw(dev, chunk);
                 g_inPass = false;
                 const unsigned long long w1 = g_hookTiming ? __rdtsc() : 0;
-                const bool depth = WaterWritesDepth();
+                // Draw the game's water after the scene snapshot and before the
+                // deferred overlay. A discarded pixel or unavailable chunk then
+                // exposes water. Leave depth to the waves wherever they replace it.
+                const bool depth = WaterWritesDepth() && !WaterReplacesSurface();
                 if (depth)
                     dev->lpVtbl->SetRenderState(dev, D3DRS_ZWRITEENABLE, TRUE);
-                const HRESULT hr = WaterHidesGame() ? S_OK : FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
+                const HRESULT hr = FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
                 if (depth)
                     dev->lpVtbl->SetRenderState(dev, D3DRS_ZWRITEENABLE, FALSE);
                 const unsigned long long w2 = g_hookTiming ? __rdtsc() : 0;
@@ -3385,6 +3481,8 @@ namespace
     HRESULT STDMETHODCALLTYPE hkDrawPrimitiveUP(IDirect3DDevice9* dev, D3DPRIMITIVETYPE prim, UINT pc,
                                                 const void* data, UINT stride)
     {
+        if (!g_inWorld)
+            return g_oDrawPrimUP(dev, prim, pc, data, stride);
         FlushWater(dev);
         NoteOrder(dev, "UP", pc, VertsForPrims(prim, pc));
         if (WaterProbing() && !g_inPass && !g_worldEnded && !g_skyPhase)
@@ -3402,6 +3500,8 @@ namespace
                                                        UINT nv, UINT pc, const void* idx, D3DFORMAT fmt,
                                                        const void* data, UINT stride)
     {
+        if (!g_inWorld)
+            return g_oDrawIdxPrimUP(dev, prim, mvi, nv, pc, idx, fmt, data, stride);
         FlushWater(dev);
         NoteOrder(dev, "IndexedUP", pc, nv);
         if (WaterProbing() && !g_inPass && !g_worldEnded && !g_skyPhase)
@@ -3509,6 +3609,8 @@ namespace
 
     HRESULT STDMETHODCALLTYPE hkLockVB(IDirect3DVertexBuffer9* self, UINT offset, UINT size, void** data, DWORD flags)
     {
+        if (g_waitForPresent)
+            return g_oLockVB(self, offset, size, data, flags);
         FlushWaterBefore(self, flags);
         if (!(flags & D3DLOCK_READONLY))
             ShadowNoteBufferWrite(self, offset, size);
@@ -3521,6 +3623,8 @@ namespace
 
     HRESULT STDMETHODCALLTYPE hkLockIB(IDirect3DIndexBuffer9* self, UINT offset, UINT size, void** data, DWORD flags)
     {
+        if (g_waitForPresent)
+            return g_oLockIB(self, offset, size, data, flags);
         FlushWaterBefore(self, flags);
         if (!(flags & D3DLOCK_READONLY))
             ShadowNoteBufferWrite(self, offset, size);
@@ -3626,6 +3730,7 @@ namespace
 
         // The vtable is static data inside the pinned d3d9.dll, so it outlives the device.
         auto* v = const_cast<IDirect3DDevice9Vtbl*>(probe->lpVtbl);
+        auto* factory = const_cast<IDirect3D9Vtbl*>(d3d->lpVtbl);
         PatchBufferVtables(probe);
 
         probe->lpVtbl->Release(probe);
@@ -3636,6 +3741,9 @@ namespace
 
         WaitForComfygrass(v);
         PatchVtable(v);
+        if (!HookSlot(reinterpret_cast<void**>(&factory->CreateDevice), &hkCreateDevice,
+                      reinterpret_cast<void**>(&g_oCreateDevice)))
+            Log("renderer restart: CreateDevice hook unavailable");
         return true;
     }
 
