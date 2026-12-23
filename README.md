@@ -1,160 +1,114 @@
-# Comfy Atmosphere
+# ComfyAtmosphere 0.22 for WoW 1.12.1
 
-> **Bugs, questions and screenshots. Ty for testing!: [join our Discord](https://discord.gg/uhefX2efB7).**
->
-> [![Discord](https://img.shields.io/badge/Discord-ComfyCraft-5865F2?logo=discord&logoColor=white&style=for-the-badge)](https://discord.gg/uhefX2efB7)
+ComfyAtmosphere adds volumetric light, fog, sun rays, real-time shadows, ambient occlusion, lamp glow, animated grass, weather, clouds and water to the 32-bit World of Warcraft client. The DLL renders the effects. The companion addon provides the settings window, presets and chat commands.
 
+**Release 0.22 · 23 December 2026**  
+This branch targets OctoWoW build 5875 with VanillaFixes and Direct3D 9 through DXVK. It includes local NVIDIA MSAA and renderer changes alongside upstream [Darker Nights](https://github.com/aloofbit/comfyatmosphere/commit/40f4ece8082ac1adb01e07822f47da219e9bc65e) and [indoor shadow and preset fixes](https://github.com/aloofbit/comfyatmosphere/commit/5ef054800b640e62b7f5748233826cbd42b660a9). Upstream release downloads may differ from this build.
 
-Atmosphere mod the World of Warcraft 1.12 client. Volumetric lighting, fog, shadows, sun rays, water, and more.
+> **Live graphics changes**  
+> **Known issue in 0.22** — Applying a different MSAA level while playing can close WoW with the DLL installed. This happens through both `/atmos` → Display and WoW’s video settings. Effects work with MSAA already enabled at startup. Avoid changing MSAA during play.
 
-https://github.com/user-attachments/assets/67551de4-3ee5-4ea1-83ed-b72592bfce1d
+[Cumulative 0.22 release notes](RELEASE.md)
 
-## Testing and Benchmarks
+[![Lamp lighting in Duskwood](media/lamps-night.gif)](media/lamps-night.mp4)
 
-When bugs are reported we implement automation testing to reduce regression.
+## Install or update
 
-[![Test results](media/test-badge.svg)](https://aloofbit.github.io/comfyatmosphere/latest/)
+1. Close WoW. Back up your existing DLL, INI and addon folder.
+2. Place this build's `comfyatmos.dll` beside `WoW.exe` and `d3d9.dll`. For a new installation, also copy [comfyatmos.ini](comfyatmos.ini). On upgrade, keep your current INI. Missing night options use the built-in defaults.
+3. Put `comfyatmos.dll` on its own line in the client's `dlls.txt`, once. Remove legacy `comfyfog.dll`, `comfygrass.dll` and `comfytime.dll` entries. Their effects are integrated.
+4. Copy [addon/ComfyAtmosphere](addon/ComfyAtmosphere) into `Interface\AddOns`. Check that `Interface\AddOns\ComfyAtmosphere\ComfyAtmosphere.toc` exists. Update both Lua files together for the graphics restart handshake, Night tab, SSAO controls and preset changes. An older addon will still call the graphics restart immediately.
+5. Launch through `VanillaFixes.exe`. Open the settings with `/atmos` or left-click the minimap button.
 
-## Roadmap
+To disable effects temporarily, clear **Atmosphere Effects**. To unload the DLL completely, close the game and remove its entry from `dlls.txt` before restarting. The effects toggle leaves the rendering hooks installed.
 
-*Now*: Testing and implementing repairs until each effect is cohesive with the game. Thank you for help testing!
+## MSAA and DXVK 3.2.1
 
-![Roadmap: 1 Feasibility Study, done. 2 Prototype Effects, done. 3 Tests and Repairs, now. 4 Performance, next. 5 Maintenance, later.](media/roadmap.svg)
-
-## Features
-- Volumetric Light
-- Realtime shadows
-- Sun rays
-- Fog
-- Lamps (From 16 to 256)
-- Night Config
-- Moving Grass
-- Time of day, on your screen only
-- Settings Addon for it all
-
-[![Lamps along a Duskwood road at night, the effects off and then on. Click for the full video.](media/lamps-night.gif)](media/lamps-night.mp4)
-
-*Lamps and night in Duskwood: the effects off, then on.*
-
-[![A harbour walkway with lanterns and sun shadows. Click for the full video.](media/harbour-shadows.gif)](media/harbour-shadows.mp4)
-
-*Sun shadows and lanterns on a harbour walkway.*
-
-## Compatibility
-> ⚠ Please start here if having problems. Start with a fresh client, install DXVK 2.7.1, then comfyatmos.
-
-Tested on a fresh OctoWoW client with no other mods:
-
-| | Tested with |
+| Item | Current status |
 | --- | --- |
-| Client | `WoW.exe` 1.12.1 (build 5875), 4812 KB, hash `c1d1205e0a984ca4` |
-| Launcher | VanillaFixes, with only `comfyatmos.dll` in `dlls.txt` |
-| DXVK | v2.7.1-1-gplasync, the `d3d9.dll` that comes with the client |
-| Data | 18 MPQs: the base archives, `patch.MPQ` and `patch-1` to `patch-5` |
-| Addons | ComfyAtmosphere and the client's Blizzard addons |
-| System | Windows 10 (build 19045), NVIDIA GeForce RTX 2080 Super, driver 576.28 |
+| Client | OctoWoW, WoW 1.12.1 build 5875, Win32 |
+| Graphics setup | DXVK 3.2.1-1-gplasync, GeForce RTX 4080, native NVIDIA vendor ID |
+| MSAA enabled at startup | Effects confirmed in game. Standalone DXVK shader readback also matched drawn depth at 2×, 4× and 8×. |
+| Changing sample count while playing | Confirmed crash on Apply through either settings panel. Investigation with logging is planned. |
+| Other GPUs and DXVK builds | Support depends on their depth formats and resolve capabilities. |
 
-`/atmos probe` (or F12) writes a report of your client into `Logs\comfyatmos.log`, under `client report`: the same
-parts, with a hash of each file and every DLL loaded. Compare it with this table.
+Leave `[depth] enabled = 1` and `dxvkResolve = 1` for NVIDIA MSAA. Remove `d3d9.customVendorId = 1002` if you added it for this mod. No vendor override or custom DXVK build is required on the setup above.
 
-## Install
+The client renders a multisampled scene. Water and world effects need separate readable snapshots of its depth. When DXVK rejects a multisampled INTZ surface, the DLL renders depth into D24S8 and uses Vulkan interop to resolve sample zero into single-sample INTZ textures. The scene keeps its hardware MSAA. On devices that accept multisampled INTZ, the DLL can also use a normal depth copy or AMD RESZ where supported.
 
-Download the zip from [Releases](https://github.com/aloofbit/comfyatmosphere/releases), or build it (below).
+The **Display** slider stages a hardware sample count until **Apply**, which restarts graphics. FXAA and SMAA are separate post-processing options under `[aa]`. Reduced cloud render scale only applies to a single-sample target.
 
-1. Copy `comfyatmos.dll` and `comfyatmos.ini` to the client folder.
-2. Add the line `comfyatmos.dll` to `dlls.txt`. ⚠️remove comfyfog/comfygrass/comfytime if you have them
-3. Copy the folder `addon/ComfyAtmosphere` to `Interface\AddOns`.
-4. Start the game with `VanillaFixes.exe`.
+## Water and custom zones
 
-## Options
+The DLL recognizes ordinary water and matching patch-W lake, ocean and river textures, including supported fixed-function draws. This build does not install or modify MPQ archives.
 
-Use `/atmos` in game to enable/disable and tune features of the mod.
+In Alah'Thalas, parts of the shoreline showed the original texture through gaps in the displaced surface. Version 0.22 draws the original liquid triangles again with zero displacement and a custom shader. A strict depth test protects waves and foreground geometry already drawn. This pass uses the scene colour, animated normals, light absorption and sky reflection without the map's wet-cell mask. The gap is confirmed fixed in game.
 
-The minimap button does the same. Click it to open the settings window. Right-click it for a menu: Options, Debug,
-Stats and Probe. Drag it to move it around the minimap.
+[![Sun shadows and lanterns on a harbour walkway](media/harbour-shadows.gif)](media/harbour-shadows.mp4)
 
-<img src="media/options.png"/>
+## Release defaults
 
-### Time of day
+The supplied INI starts on server time. Lamp glow is 10 out of 100. Water brightness is 90%, clarity 100%, sky reflection 30%, foam 40%, wet sand 40%, zone saturation 40% and edge width 1.5 yards. Existing saved controls can override these defaults. Hardware MSAA remains a client setting.
 
-The **Time** section of the settings window sets the time of day on your screen. The server and the other
-players keep the server's time.
+### Ambient occlusion
 
-- **Server time**: the time the server sends.
-- **Computer time**: your computer's clock, with its timezone and daylight saving.
-- **Fixed hour**: the hour you set with the slider, `<`, `>` or **Day/Night**. It stays, also after a restart.
+Screen-space ambient occlusion (SSAO) is now included in the main 0.22 DLL and addon. It was confirmed working in game. Open `/atmos`, choose **Shadows** and scroll to **Ambient Occlusion**. The checkbox preserves the sliders. Changes apply immediately without a graphics restart.
 
-![The Time section of the settings window, with Server time chosen](media/v0.14.0-time-section.png)
+SSAO darkens contacts and corners using nearby visible surfaces. It reconstructs normals from world depth and fades out with distance. It uses the sun-shadow pass and its resolved depth, skips sky and detected custom water, and runs before the UI. Keep **Volumetric Light** and **Sun Shadows** enabled. SSAO requires no ShadowMaps files.
 
-Without the addon, set `[time] enabled = 0` in `comfyatmos.ini` for the server's time, or `enabled = 1` and
-`localTime = 1` for the computer's.
+| Control | INI key in `[sunshadows]` | Default |
+| --- | --- | --- |
+| Enable Ambient Occlusion | `aoEnabled` | 1 (on) |
+| Strength | `aoStrength` | 80 |
+| Radius | `aoRadius` | 3.4 yards |
+| Bias | `aoBias` | 0.10 |
+| Render Distance | `aoDistance` | 120 yards |
+| Quality | `aoQuality` | 3 (High) |
 
+Low, Medium and High use 8, 12 and 16 samples respectively. Lower quality first to reduce GPU cost. Reduce radius if shading spreads too far, or raise bias to reduce speckling on slopes. Existing INIs and saved CVars can override these defaults.
 
-## Chat commands `/atmos`
+### Rare white flash under investigation
 
-| Command | |
+A brief white flash was reported before SSAO was introduced. The sun-ray pass now unbinds textures before reusing them as outputs, sets clipping, fill and sample masks explicitly, and abandons a failed copy or draw before adding stale light to the scene. The cause of the reported flash and the effect of this change remain unconfirmed.
+
+## Settings
+
+- **Night** controls Darker Nights, moonlight tint, sky darkness, indoor darkening, weather sync, dusk, dawn and transition time. Volumetric Light is required for the darkening pass. The transition slider uses minutes, while `[night] fade` uses hours. For example, 90 minutes equals `fade = 1.5`. Switching Darker Nights off preserves the slider values.
+- **Time** selects server time, computer time or a fixed hour on your screen. It does not change server time or other players' clocks. In `[time]`, use `enabled = 0` for server time. For a fixed hour use `enabled = 1`, `localTime = 0` and a value such as `hour = 13.5` for 13:30. Set `localTime = 1` to follow the computer clock.
+- **Presets** change ComfyAtmosphere controls only. Applying a preset or loading the addon for the first time leaves WoW's `farClip` and `weatherDensity` alone.
+- **Shadows** fade indoors according to the indoor setting. Baked terrain shading returns as the dynamic contribution falls.
+- **Minimap button** opens settings on left-click and a shortcut menu on right-click. Drag it to reposition it.
+
+## Commands and keys
+
+| Command | Action |
 | --- | --- |
-| `/atmos` | Open or close the settings window (`/atmos options` does the same) |
-| `/atmos help` | The commands and the sections |
-| `/atmos debug` | Open or close the debug panel (below) |
-| `/atmos stats` | Show or hide the stats panel (below) |
-| `/atmos probe` | Log one frame to `Logs\comfyatmos.log`, as F12 does, and copy those lines to the clipboard |
-| `/atmos bench` | Run the benchmark, as Alt+F12 does |
-| `/atmos reload` | Read `comfyatmos.ini` again, as F11 does |
-| `/atmos rays`, `/atmos volume` | The sun rays or the volumetric light on or off, as Ctrl+F11 and Alt+F11 do |
-| `/atmos framelog [seconds]` | Time every frame for that long (10), then log the slowest frames and our share of each |
-| `/atmos <section>` | Every value in a section |
-| `/atmos <section>.<key>` | One value, and where it came from |
-| `/atmos <section>.<key> <value>` | Set it. The key alone will do when no other section has it |
-| `/atmos list` | The values set with `/atmos` |
-| `/atmos reset` | Drop them. `comfyatmos.ini` applies again |
-| `/atmos save` | Write them into `comfyatmos.ini`. The comment on each line stays |
+| `/atmos` or `/atmos options` | Toggle settings |
+| `/atmos help` | List commands and sections |
+| `/atmos stats`, `/atmos debug` | Toggle statistics or the debug panel |
+| `/atmos reload` | Reread the INI |
+| `/atmos rays`, `/atmos volume` | Toggle sun rays or volumetric light |
+| `/atmos <section>` | List a section's settings |
+| `/atmos <section>.<key> [value]` | Inspect a value or set an override. Use the addon for settings owned by its controls. |
+| `/atmos list`, `/atmos reset`, `/atmos save` | List command overrides, discard them or write them to the INI |
+| `/atmos probe` | Write frame and client information to `Logs\comfyatmos.log` |
+| `/atmos bench` | Measure effect costs and report them in chat and the log |
+| `/atmos framelog [seconds]` | Record frame timings for a limited interval |
 
-A value set with `/atmos` stays until `reset` or `save`, also after F11. A value that a control on the
-Atmosphere page sets is refused: use the control.
+Assign shortcuts in **Key Bindings → ComfyAtmosphere**. Developer keys are off by default. Enable them in the debug panel or set `[general] hotkeys = 1` for F11 (reload), Ctrl+F11 (rays), Alt+F11 (volumetric light), F12 (probe), Alt+F12 (benchmark), Ctrl+PageUp/PageDown (adjust time) and Ctrl+End (day/night).
 
-### Debugging Help
+## Build the DLL
 
-The **Debug** button in the settings window, or `/atmos debug`, opens the debug panel. It also has the
-Developer keys box:
+Use Visual Studio with the C++ desktop workload, a Windows SDK and CMake. The target must be Win32. Supply Vulkan headers for the NVIDIA depth fallback. CMake warns and omits that path if it cannot find `vulkan/vulkan_core.h`.
 
-![debug menu](media/debug-menu.png)
-
-## Keys
-
-Key Bindings > ComfyAtmosphere has every action: the probe, the stats, the debug panel, reading `comfyatmos.ini`
-again, the sun rays and the volumetric light on or off, the benchmark, the time of day later and earlier, and day
-or night. No key is bound at first.
-
-The keys below are for development. They are read past the game's key bindings, so they are off. Tick
-**Developer keys** in the debug panel to turn them on.
-
-| Key | |
-| --- | --- |
-| F11 | Reload `comfyatmos.ini` |
-| Ctrl+F11 | Sun rays on / off |
-| Alt+F11 | Volumetric light on / off |
-| F12 | Log one frame of diagnostics to `Logs\comfyatmos.log` |
-| Alt+F12 | Run the benchmark (below) |
-| Ctrl+PageUp / PageDown | The time of day later / earlier by `[time] step` hours; hold to keep moving |
-| Ctrl+End | Switch between day (`[time] dayHour`) and night (`[time] nightHour`) |
-| Ctrl+F12 | Search memory for the game clock (read-only; for a different `WoW.exe`, see NOTES) |
-
-## Benchmark
-
-Alt+F12, or `/atmos bench`, measures what each feature costs on your computer. It takes 40 seconds. Writes results to the chat and to `Logs\comfyatmos.log`
-
-## Build
-
-Visual Studio 2022 and CMake. **32-bit only**: the 1.12 client is x86.
-
-```
-cmake -B build -A Win32
-cmake --build build --config Release
+```powershell
+cmake -S . -B build-win32 -A Win32 "-DCOMFY_VK_HEADERS=$env:VULKAN_SDK/Include"
+cmake --build build-win32 --config Release --target comfyatmos
 ```
 
-`comfyatmos.dll` is written to the project root, next to `comfyatmos.ini`.
+If you keep Vulkan headers elsewhere, pass their include directory instead. The Release DLL is written to the project root beside the INI. Building does not install the addon or update the game directory.
 
-## Licence
+## Project
 
-GPL-3.0. See [LICENSE](LICENSE).
+[Original project](https://github.com/aloofbit/comfyatmosphere), [Upstream project](https://github.com/Ildourol/comfyatmosphere), [WoW-Clouds](https://github.com/Newmansk/WoW-Clouds) · [GPL-3.0 licence](LICENSE)
+

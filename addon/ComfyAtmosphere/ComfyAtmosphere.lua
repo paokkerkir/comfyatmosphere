@@ -1918,7 +1918,7 @@ local ENTRIES = {
 	},
 	{
 		name = "COMFYATMOSPHERE_MSAA",
-		desc = "Hardware Multisample Anti-Aliasing (SetMultisampleFormat): Off (1x), 2x, 4x, or 8x. Click Apply MSAA / Aniso below to apply.",
+		desc = "Choose hardware MSAA, then click Apply. If volumetric light, fog or water disappears, try Off (1x) with FXAA or SMAA. Use /atmos probe to check depth.",
 		type = "slider",
 		cvar = "gxMultisample",
 		values = { 1, 2, 4, 8 },
@@ -2745,6 +2745,7 @@ end
 -- box for all of them, sits above the sections. A control no section names goes to the last section, so a new
 -- one is never lost. Debug View is left out: the debug window has it.
 local WINDOW_VALUE_TEXT = {
+	comfyAOQuality = { "Low", "Medium", "High" },
 	comfyVolumeQuality = { "Low", "Medium", "High" },
 	comfyShadowResolution = { "1024", "2048", "4096" },
 	comfyVolumeDownscale = { "Full", "Half", "Third", "Quarter" },
@@ -2755,6 +2756,26 @@ local WINDOW_VALUE_TEXT = {
 	anisotropic = { "Off (1x)", "2x", "4x", "8x", "16x" },
 	weatherDensity = { "Off", "Low", "Medium", "High" },
 };
+
+-- Ambient occlusion shares the sun shadow pass. All six CVars are live.
+table.insert(ENTRIES, {
+	name = "Enable Ambient Occlusion", type = "checkbutton", cvar = "comfyAOEnabled",
+	desc = "Shade corners and points of contact using visible depth. Requires Volumetric Light and Sun Shadows.",
+	dependency = { "comfyVolume", "1", "comfySunShadows", "1" },
+});
+for _, ao in ipairs({
+	{ "Strength", "Strength", "How dark contact shading appears. The default is 80.", 0, 200, 1 },
+	{ "Radius", "Radius (yards)", "How far nearby surfaces can cast contact shading.", 0.1, 5, 0.1 },
+	{ "Bias", "Bias", "Raise to reduce speckling on flat or sloping surfaces.", 0, 0.5, 0.01 },
+	{ "Distance", "Render Distance (yards)", "Shading fades out completely at this distance.", 5, 150, 1 },
+	{ "Quality", "Quality", "Low uses 8 samples, Medium 12 and High 16. More samples cost GPU time.", 1, 3, 1 },
+}) do
+	table.insert(ENTRIES, {
+		name = ao[2], desc = ao[3], type = "slider", cvar = "comfyAO" .. ao[1],
+		minval = ao[4], maxval = ao[5], step = ao[6], numberLabels = 1,
+		dependency = { "comfyVolume", "1", "comfySunShadows", "1", "comfyAOEnabled", "1" },
+	});
+end
 
 -- Sky #2 controls use the same units as comfyatmos.ini.
 for _, setting in ipairs({
@@ -2887,7 +2908,8 @@ local WINDOW_SECTIONS = {
 	               "comfySunShadowsUnitStrength", "comfySunShadowsBody", "comfyShadowOnWater", "comfySunGlide", "comfyTreeShade", "comfyFoliageShadeSize", "comfyFoliageShadeEdge", "comfyFoliageSelfShade", "comfyFoliageCreatureShadow", "comfySunlight", "comfyShadeTint",
 	               "comfySunTint", "comfyShadowResolution", "comfyShadowSoftness", "comfyShadowEvery",
 	               "comfyShadowNear", "comfyShadowRange", "comfyShadowMidRange", "comfyShadowMinTriangles", "comfyShadowFarEvery",
-	               "comfyShadowMidEvery", "comfyShadowTerrainLeaves", "comfyShadowHorizonDepth" } },
+	               "comfyShadowMidEvery", "comfyShadowTerrainLeaves", "comfyShadowHorizonDepth",
+	               "comfyAOEnabled", "comfyAOStrength", "comfyAORadius", "comfyAOBias", "comfyAODistance", "comfyAOQuality" } },
 	{ "Sky", { "comfyRays", "comfyRaysStrength", "comfyRaysSoften", "comfyRaysSmooth", "comfyRaysPasses" } },
 	{ "Night", { "comfyNightDarknessOn", "comfyNightDarkness", "comfyMoonlight", "comfyNightSky",
 	             "comfyRainDarkness", "comfyNightWeatherCompat", "comfyNightIndoors",
@@ -2952,30 +2974,94 @@ local function GetSupportedMsaaList()
 end
 
 function ComfyAtmosphere_MsaaSupported()
-	return GetMultisampleFormats ~= nil and table.getn(GetSupportedMsaaList()) > 1;
+	return SetMultisampleFormat ~= nil and GetMultisampleFormats ~= nil and table.getn(GetSupportedMsaaList()) > 1;
 end
 
-function ComfyAtmosphere_ApplyVideo()
-	local list = GetSupportedMsaaList();
-	if SetMultisampleFormat and pendingMsaaFormatIndex then
-		SetMultisampleFormat(pendingMsaaFormatIndex);
+-- WoW can call RestartGx directly from the Video panel. Keep its original
+-- function and let the DLL finish the frame before either UI begins a restart.
+do
+	local restart = RestartGx;
+	-- Clear an interrupted request left over from an earlier UI session.
+	if HasCVar("comfyGxPrepare") then SetCVar("comfyGxPrepare", "0"); end
+	local pending, serial, deadline, applying = nil, 0, 0, false;
+	local gate = CreateFrame("Frame");
+	gate:Hide();
+
+	local function schedule(action)
+		if pending or applying then return; end
+		if not HasCVar("comfyGxPrepare") then
+			action();
+			return;
+		end
+		repeat
+			serial = serial + 1;
+		until not HasCVar("comfyGxReady" .. serial);
+		SetCVar("comfyGxPrepare", tostring(serial));
+		pending = action;
+		deadline = GetTime() + 5;
+		gate:Show();
 	end
-	if RestartGx then
-		RestartGx();
+
+	gate:SetScript("OnUpdate", function()
+		local ready = HasCVar("comfyGxReady" .. serial);
+		if not ready and GetTime() < deadline then return; end
+		gate:Hide();
+		local action = pending;
+		pending = nil;
+		if not ready then
+			SetCVar("comfyGxPrepare", "0");
+			DEFAULT_CHAT_FRAME:AddMessage("ComfyAtmosphere could not prepare the renderer. Graphics restart cancelled.");
+			return;
+		end
+		applying = true;
+		local ok, err = pcall(action);
+		-- RestartGx may present an intermediate device before returning.
+		-- Keep the DLL suspended until the entire native call has unwound.
+		applying = false;
+		SetCVar("comfyGxPrepare", "0");
+		if not ok then error(err); end
+	end);
+
+	if restart then
+		RestartGx = function()
+			if applying then return; end
+			schedule(restart);
+		end;
 	end
-	local msaaText = GetCVar("gxMultisample") or "1";
-	if GetCurrentMultisampleFormat and table.getn(list) > 0 then
-		local curFmt = pendingMsaaFormatIndex or GetCurrentMultisampleFormat();
-		for _, entry in ipairs(list) do
-			if entry.formatIndex == curFmt then
-				msaaText = tostring(entry.samples);
-				break;
+
+	local function applyVideo()
+		local list = GetSupportedMsaaList();
+		if SetMultisampleFormat and pendingMsaaFormatIndex then
+			for _, entry in ipairs(list) do
+				if entry.formatIndex == pendingMsaaFormatIndex then
+					SetMultisampleFormat(entry.formatIndex);
+					SetCVar("gxMultisample", tostring(entry.samples));
+					break;
+				end
 			end
 		end
+		pendingMsaaFormatIndex = nil;
+		if restart then
+			restart();
+		end
+		local msaaText = GetCVar("gxMultisample") or "1";
+		if GetCurrentMultisampleFormat and table.getn(list) > 0 then
+			local curFmt = GetCurrentMultisampleFormat();
+			for _, entry in ipairs(list) do
+				if entry.formatIndex == curFmt then
+					msaaText = tostring(entry.samples);
+					break;
+				end
+			end
+		end
+		local anisoText = GetCVar("anisotropic") or "1";
+		if DEFAULT_CHAT_FRAME then
+			DEFAULT_CHAT_FRAME:AddMessage("|cff88cc88comfyatmosphere|r: Applied video settings (MSAA " .. msaaText .. "x, Anisotropic " .. anisoText .. "x).");
+		end
 	end
-	local anisoText = GetCVar("anisotropic") or "1";
-	if DEFAULT_CHAT_FRAME then
-		DEFAULT_CHAT_FRAME:AddMessage("|cff88cc88comfyatmosphere|r: Applied video settings (MSAA " .. msaaText .. "x, Anisotropic " .. anisoText .. "x).");
+
+	function ComfyAtmosphere_ApplyVideo()
+		schedule(applyVideo);
 	end
 end
 
@@ -3025,7 +3111,6 @@ local function WindowRefresh()
 	-- Sync gxMultisample slider to hardware-supported formats on this adapter.
 	local msaaList = GetSupportedMsaaList();
 	if table.getn(msaaList) > 0 then
-		local curFmt = pendingMsaaFormatIndex or (GetCurrentMultisampleFormat and GetCurrentMultisampleFormat());
 		for _, control in ipairs(windowControls) do
 			if control.option.cvar == "gxMultisample" then
 				local vals = {};
@@ -3033,9 +3118,6 @@ local function WindowRefresh()
 				for _, entry in ipairs(msaaList) do
 					table.insert(vals, entry.samples);
 					table.insert(labels, entry.samples == 1 and "Off (1x)" or (tostring(entry.samples) .. "x"));
-					if curFmt and entry.formatIndex == curFmt then
-						pendingMsaaFormatIndex = entry.formatIndex;
-					end
 				end
 				control.option.values = vals;
 				control.option.minval = 1;
@@ -3070,6 +3152,10 @@ local function WindowRefresh()
 						reason = "Disabled: requires Volumetric Light ON.";
 					elseif depKey == "comfyVolumeQuality" then
 						reason = "Disabled: set Volumetric Light Quality to High (3) to customize.";
+					elseif depKey == "comfyAOEnabled" then
+						reason = "Disabled: enable Ambient Occlusion first."
+					elseif depKey == "comfySunShadows" then
+						reason = "Disabled: requires Sun Shadows ON."
 					elseif depKey == "comfyNightDarknessOn" then
 						reason = "Disabled: requires Darker Nights ON.";
 					elseif depKey == "comfyClouds" then
@@ -3543,13 +3629,10 @@ local function WindowBuild()
 					local entry = list[value];
 					if entry then
 						pendingMsaaFormatIndex = entry.formatIndex;
-						outVal = entry.samples;
-						if SetMultisampleFormat and pendingMsaaFormatIndex then
-							SetMultisampleFormat(pendingMsaaFormatIndex);
-						end
 					end
+				else
+					SetCVar(o.cvar, tostring(outVal));
 				end
-				SetCVar(o.cvar, tostring(outVal));
 				WindowSliderText(this.comfyControl);
 				WindowRefresh();
 			end);
@@ -3649,6 +3732,12 @@ local function WindowBuild()
 		if option.cvar ~= WINDOW_MASTER and not WINDOW_LEFT_OUT[option.cvar] and (option.type == "button" or HasCVar(option.cvar)) then
 			local t = sectionOf[option.cvar] or others;
 			if not string.find(option.cvar or "", "^comfyCloud") and WINDOW_SECTIONS[t][1] ~= "Night" then
+				if option.cvar == "comfyAOEnabled" then
+					local hdr = contents[t]:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall");
+					hdr:SetPoint("TOPLEFT", contents[t], "TOPLEFT", 4, heights[t] - 8);
+					hdr:SetText("Ambient Occlusion");
+					heights[t] = heights[t] - 24;
+				end
 				heights[t] = Add(option, contents[t], 0, heights[t], CONTENT_WIDTH);
 			end
 		end

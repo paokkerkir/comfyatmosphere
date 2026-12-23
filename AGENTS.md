@@ -17,6 +17,6 @@ You are the dedicated specialist for **ComfyAtmosphere** (ambient soundscapes, w
 ## 2. Invariant Rules
 
 * **User-Managed Addon Installation**: The user will place and install the AddOn inside the client manually. Agents must NEVER automatically copy or sync AddOn files to the client interface directory.
-* **Compilation**: User-handled (Compilation Default OFF).
+* **Compilation**: Codex may build and verify the Win32 Release DLL as part of development.
 * **Fresh First Installation Invariant**: Clean initial install baseline without legacy version continuation baggage.
 * **GitHub Push Clean Boundary**: Remote repository must contain only runtime-essential files (`src/`, `addon/`, `CMakeLists.txt`, `LICENSE`, `README.md`). Zero test files, agent files, or internal supporting docs.

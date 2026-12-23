@@ -244,6 +244,67 @@ distance`.
 Not taken: extinction in the march (`(1 - e^-t) / t` per step), which would stop a thick `density` from
 blowing out toward the sun. It changes how the tuned defaults look, so it waits for a session in game.
 
+## DLL-wide review (2026-12-22)
+
+This was a quick source review across the 38 C++ files in the DLL target. It focused on resource lifetime,
+frame boundaries, background work and settings. The following checks still require the running client.
+
+| Area | Review focus | Live check |
+| --- | --- | --- |
+| Startup, device hooks and hot reload | Reset paths, device identity, pending passes, cache ownership | Change graphics settings, alt-tab and reload during shader warm-up |
+| Settings, CVars, tuning, clock and weather | Numeric input, saved overrides, player and map transitions | Change zones and compare server, fixed and local time after relogging |
+| Sun, moon, clouds, fog, volumetric light, rays and visibility | Shader lifetime, depth and history, sky samples | Compare dawn, noon and night with a moving camera |
+| Shadows, terrain shading, body mask, grass, lamps and beacons | Replay limits, buffer reads, stencil and light tracking | Inspect a crowded harbour, foliage and stealthed units |
+| Water, shoreline, rain and wakes | Underwater depth, texture classification and draw ordering | Compare ocean, river, canals, lava and slime with patch-W |
+| Glow, grading, AA, text and debug markers | Pass order, restored state, atlas and target lifetime | Check nameplates and chat after changing resolution and MSAA |
+| MPQ, terrain, WMO, M2, cloud shapes and light tables | Loader queues, map switches and stale results | Travel across map boundaries and check memory after repeated hot reloads |
+| Reports, benchmarks, frame logs and optional memory tracing | Timing boundaries and diagnostic overhead | Compare ordinary play with a separate profiling run |
+
+The offline Win32 harness compiled all 58 shader jobs listed for startup using D3DCompile. It exercised
+two simulated release cycles for the 19 shader objects, checked retry flags, rejected invalid floating-point
+settings and checked cache shutdown. The existing time-of-day test passed. These checks do not measure
+GPU execution or frame rate. The optional memory tracing build was outside this Release run.
+
+The position-only object walk used by lamps, wakes and ripples now runs at most once per frame.
+A synthetic Win32 Release test with 1,024 objects (256 units) measured three requests at 61–62
+microseconds before sharing and 20–21 microseconds after sharing, over 3,000 iterations per run.
+The separate shadow walk gathers additional display and animation data. Foliage reuses that grid.
+Offline checks covered 20,000 position queries against a brute-force reference and lamp sample
+sizes from 1 to 64 vertices. These measurements do not predict frame rate in the game.
+
+Potential stalls worth measuring are the cloud sky-color readback when screen sampling is needed, lamp
+vertex-buffer reads, and shadow replay on cache rebuilds. Compare frame times with one effect changed at
+a time. Keep probes separate from timing runs because the probes themselves can force readbacks.
+
+## Depth copies and DXVK 3.2.1 (2026-12-22)
+
+The [D3D9 device implementation](https://github.com/doitsujin/dxvk/blob/v3.2.1/src/d3d9/d3d9_device.cpp#L1234-L1262)
+checks the resource types and scene state for depth copies. A texture level can fail the standalone
+surface check. The original measurements below do not guarantee that this path works across versions.
+
+Water needs a snapshot before its first draw. Volumetric light needs depth at the world boundary.
+Each uses its own destination. DepthResolveMSAA tries StretchRect and restores the scene. The
+[adapter check](https://github.com/doitsujin/dxvk/blob/v3.2.1/src/d3d9/d3d9_adapter.cpp#L155-L162)
+and [RESZ handler](https://github.com/doitsujin/dxvk/blob/v3.2.1/src/d3d9/d3d9_device.cpp#L2355-L2362)
+limit RESZ to AMD on this version. We require both the adapter ID and format support.
+The trigger uses the currently bound depth surface and texture zero. The caller must keep the source
+bound. A successful state write cannot prove that the copied pixels are correct.
+
+When StretchRect returns D3DERR_INVALIDCALL and RESZ cannot resolve, src/vkresolve.cpp can
+submit a sample-zero depth/stencil resolve on DXVK's graphics queue. It preserves the MSAA
+source and restores both image layouts. Two cached command buffers cover water and world.
+The device reset path drains outstanding work before releasing retained surfaces.
+A standalone Win32 RTX 3070 test verified both snapshots by pixel readback for D24S8 and
+D32FS8 at 2x, 4x and 8x. It simulated the DXVK handoff. Check real DXVK integration in WoW.
+
+A failed world resolve leaves depth unavailable for that frame. Retry the next frame, then once a
+second per surface after consecutive failures. Single-sample water can instead draw the depth into
+R32F. A shader cannot read a multisampled D3D9 surface this way.
+
+For live validation, compare 1x, 2x and 4x from the same outdoor view with Full Screen Glow both on
+and off. Check shore foam, distant fog, shafts behind trees and the UI during equipment changes.
+Log out, select a character and re-enter the world. Check F12 logs for the selected depth path.
+
 ## Anti-aliasing (2026-09-25)
 
 **With multisampling on, there was no volumetric light.** `gxMultisample` 4 gives the client a multisampled
@@ -255,7 +316,7 @@ sampler 0, then `D3DRS_POINTSIZE` set to `0x7FA05000`. DXVK 2.7.1 implements it,
 reports as AMD (`d3d9_device.cpp`, `D3DRS_POINTSIZE`; `d3d9_adapter.cpp` gives the same answer to
 `CheckDeviceFormat`). Measured on the RTX 2080: `hr=0x8876086A`.
 
-**StretchRect does it on any GPU.** The client's multisampled surface is swapped for a multisampled INTZ
+**StretchRect worked on the original test configuration.** The client's multisampled surface is swapped for a multisampled INTZ
 SURFACE (`CreateDepthStencilSurface`, same sample count), and when the world ends `StretchRect` resolves it
 into a plain INTZ texture. DXVK does a Vulkan depth resolve only when the two D3D formats are the same.
 Between D24S8 and INTZ it takes a framebuffer blit, which binds the depth view as a colour attachment. It
