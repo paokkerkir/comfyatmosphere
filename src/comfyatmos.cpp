@@ -31,6 +31,7 @@
 #include "cover.h"
 #include "config.h"
 #include "zones.h"
+#include "foliage.h"
 #include "cvars.h"
 #include "report.h"
 #include "depth.h"
@@ -592,6 +593,7 @@ namespace
         RecordConstants(reg, data, count);
         GrassConstants(reg, data, count);   // the client's values, put back after each grass draw
         LampsConstants(reg, data, count);
+        FoliageConstants(reg, data, count);   // c2 to c5: the space the model is in
         if (g_probe.active && data)
         {
             g_probe.constSets++;
@@ -1228,6 +1230,7 @@ namespace
         ForgetMistTextures();
         BeaconReset();
         HeadlightReset();
+        FoliageReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainRelease();
@@ -1435,6 +1438,7 @@ namespace
         CloudsReset();
         BeaconReset();
         HeadlightReset();
+        FoliageReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainDetach();
@@ -1595,6 +1599,7 @@ namespace
         {
             CloudsFrameEnd();
             ZonesFrameEnd();
+            FoliageFrameEnd(dev);
         }
         MistFileReady();   // the rain mist's texture asked of the loader until it is read
         SplashFileReady(); // and the rain splash's
@@ -1699,6 +1704,7 @@ namespace
             WaterProbe();
             BeaconProbe();
             HeadlightProbe();
+            FoliageProbe();
             GrassProbe();
             LightsProbe();
             WeatherProbe();
@@ -1895,7 +1901,10 @@ namespace
     {
         const HRESULT hr = g_oCreateVS(dev, code, out);
         if (SUCCEEDED(hr) && out && *out)
+        {
             LampsForgetShader(*out);
+            FoliageForgetShader(*out);
+        }
         return hr;
     }
 
@@ -3785,6 +3794,16 @@ namespace
         }
         if (!g_cfg.lamps.terrainLights && g_cfg.master && !g_inPass && !g_skyPhase && !g_worldEnded && !g_vshader)
             return FwdIdxNoLocalLights(dev, prim, bvi, mvi, nv, si, pc);
+        if (g_vshader && !g_inPass && !g_skyPhase && !g_worldEnded)
+        {
+            const auto vs = static_cast<IDirect3DVertexShader9*>(g_vshader);
+            if (FoliageBegin(dev, vs, bvi, si, pc, g_oSetVS, g_oSetVSConstF))
+            {
+                const HRESULT hr = FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
+                FoliageEnd(dev, vs, g_oSetVS);
+                return hr;
+            }
+        }
         return FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
     }
 

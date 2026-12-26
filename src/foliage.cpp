@@ -1,0 +1,677 @@
+// foliage (2026-12-26): the game's trees and bushes move with the wind, and their leaves are painted finer.
+//
+// Which draws: a model draw whose first bone stands where the map files place a doodad named as a tree or a bush
+// (MapFoliageAt). The answer is kept by the draw's vertex buffer and indices, so a tree costs one lookup in a while.
+//
+// The sway: every one of the client's model shaders ends its skinning with the position in r0 and then writes
+// "dp4 oPos.x, c2, r0". Our instructions go in front of that one, in the shader's own code, so all it does besides, its
+// lights, fog and texture coordinates, stays as it was to the bit. They use r8 to r11 (the client's go to r7) and the
+// constants c228 to c235 (the client's go to c223). A point moves by its height over the model's foot: two slow waves
+// that roll over the land, along the wind and across it, a steady lean, and on leaves a quick small flutter.
+//
+// The leaves: a leaf texture seen the first time is copied (one a frame), painted by leafart.cpp on a thread of its own
+// and used from then on in place of the client's.
+#define CINTERFACE
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <d3d9.h>
+
+#include "foliage.h"
+#include "client.h"
+#include "common.h"
+#include "config.h"
+#include "leafart.h"
+#include "mapterrain.h"
+#include "shadow.h"
+#include "zones.h"
+
+#include <algorithm>
+#include <cmath>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+
+namespace
+{
+    constexpr UINT kFirst = 228, kRegs = 8;
+
+    template <typename T> void SafeRelease(T*& p)
+    {
+        if (p) { p->lpVtbl->Release(p); p = nullptr; }
+    }
+
+    // ------------------------------------------------------------------ the sway's code
+    using PFN_D3DAssemble = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const void*, void*, UINT, OgBlob**, OgBlob**);
+
+    // One register of constants an instruction: that is all vs_2_0 reads.
+    const char* kSway =
+        "vs_2_0\n"
+        "mov r8.x, c31[a0.%c].w\n"      // the model's foot
+        "mov r8.y, c32[a0.%c].w\n"
+        "mov r8.z, c33[a0.%c].w\n"
+        "sub r9.xyz, r0, r8\n"
+        "dp3 r9.x, r9, c228\n"          // the height over it, in the model's measure, 0 to its cap
+        "mul r9.x, r9.x, c228.w\n"
+        "max r9.x, r9.x, c232.w\n"
+        "min r9.x, r9.x, c231.x\n"
+        "mad r9.y, r9.x, c231.z, c231.y\n"
+        "mul r9.y, r9.y, r9.x\n"        // the weight: slow at the foot, more with height
+        "dp3 r10.x, r8, c233\n"         // where the two waves stand at this model, and the flutter at this point
+        "add r10.x, r10.x, c233.w\n"
+        "dp3 r10.y, r8, c234\n"
+        "add r10.y, r10.y, c234.w\n"
+        "dp3 r10.z, r0, c235\n"
+        "add r10.z, r10.z, c235.w\n"
+        "mov r10.w, c232.w\n"
+        "frc r10, r10\n"                // a round a wave: a triangle, then its corners eased
+        "mad r10, r10, c232.x, c232.y\n"
+        "abs r10, r10\n"
+        "mad r11, r10, -c232.x, c232.z\n"
+        "mul r10, r10, r10\n"
+        "mul r10, r10, r11\n"
+        "mad r10, r10, c232.x, c232.y\n"
+        "add r11.x, r10.x, c229.w\n"    // the lean
+        "mul r11.x, r11.x, r9.y\n"
+        "mad r0.xyz, r11.x, c229, r0\n"
+        "mul r11.y, r10.y, r9.y\n"
+        "mad r0.xyz, r11.y, c230, r0\n"
+        "mul r11.z, r10.z, r9.x\n"
+        "mul r11.z, r11.z, c231.w\n"
+        "mad r0.xyz, r11.z, c228, r0\n";
+
+    size_t InstrWords(DWORD t)
+    {
+        const DWORD op = t & 0xFFFF;
+        if (op == 0xFFFE)
+            return 1 + ((t >> 16) & 0x7FFF);   // a comment
+        return op == 0xFFFF ? 1 : 1 + ((t >> 24) & 15);
+    }
+    unsigned RegType(DWORD p) { return ((p >> 28) & 7) | ((p >> 8) & 0x18); }
+
+    const std::vector<DWORD>& SwayCode(int component)
+    {
+        static std::vector<DWORD> code[4];
+        std::vector<DWORD>& c = code[component & 3];
+        if (!c.empty())
+            return c;
+        const char x = "xyzw"[component & 3];
+        char text[2048];
+        snprintf(text, sizeof(text), kSway, x, x, x);
+        const auto as = reinterpret_cast<PFN_D3DAssemble>(CompilerProc("D3DAssemble"));
+        OgBlob* blob = nullptr;
+        OgBlob* errs = nullptr;
+        if (as && SUCCEEDED(as(text, strlen(text), "sway", nullptr, nullptr, 0, &blob, &errs)) && blob)
+        {
+            const DWORD* w = static_cast<const DWORD*>(blob->lpVtbl->GetBufferPointer(blob));
+            const size_t n = blob->lpVtbl->GetBufferSize(blob) / 4;
+            for (size_t i = 1; i < n && w[i] != 0xFFFF; i += InstrWords(w[i]))
+                if ((w[i] & 0xFFFF) != 0xFFFE)
+                    c.insert(c.end(), w + i, w + i + InstrWords(w[i]));
+        }
+        else
+            Log("foliage: the sway did not assemble: %s",
+                errs ? static_cast<const char*>(errs->lpVtbl->GetBufferPointer(errs)) : "(no assembler)");
+        if (blob) blob->lpVtbl->Release(blob);
+        if (errs) errs->lpVtbl->Release(errs);
+        return c;
+    }
+
+    // ------------------------------------------------------------------ the draws
+    struct Shader { IDirect3DVertexShader9* ours = nullptr; };   // null: it has no place for the sway
+    std::unordered_map<IDirect3DVertexShader9*, Shader> g_shaders;
+
+    struct Key
+    {
+        const void* vb; INT base; UINT start, prims;
+        bool operator==(const Key& o) const { return vb == o.vb && base == o.base && start == o.start && prims == o.prims; }
+    };
+    struct KeyHash
+    {
+        size_t operator()(const Key& k) const
+        {
+            size_t h = reinterpret_cast<size_t>(k.vb) >> 4;
+            h = h * 31 + static_cast<size_t>(k.base);
+            h = h * 31 + k.start;
+            return h * 31 + k.prims;
+        }
+    };
+    struct Kind { int kind; double until; };   // 0 not foliage, 1 a tree, 2 a bush
+    std::unordered_map<Key, Kind, KeyHash> g_kinds;
+
+    float    g_c2[16] = {};       // the client's c2 to c5
+    bool     g_projOnly = false, g_c2New = true;
+    int      g_set = -1;          // which constants are in: the kind, leaves or not, which space; -1 none this frame
+    double   g_phase[3] = {}, g_last = 0.0;
+    float    g_dir[2] = { 1.0f, 0.0f }, g_force = 1.0f;
+    unsigned g_drawn = 0, g_drawnLast = 0, g_painted = 0;
+    bool     g_logged = false;
+    IDirect3DBaseTexture9* g_oldTex = nullptr;
+    bool     g_vsIn = false;
+
+    // The four rows hold a projection alone: the model is in the camera's space then (as shadow.cpp's IsProjection).
+    bool ProjectionAlone(const float* c)
+    {
+        const float e = 1e-3f;
+        const auto zero = [e](float v) { return fabsf(v) < e; };
+        return zero(c[1]) && zero(c[3]) && zero(c[4]) && zero(c[7]) && zero(c[8]) && zero(c[9]) && zero(c[12]) &&
+               zero(c[13]) && zero(c[15]) && fabsf(c[14] - 1.0f) < e;
+    }
+
+    void SetConstants(IDirect3DDevice9* dev, int kind, bool leaves, FoliageSetConst set)
+    {
+        const int want = kind | (leaves ? 4 : 0) | (g_projOnly ? 8 : 0);
+        if (want == g_set)
+            return;
+        g_set = want;
+        D3DMATRIX view = {}, proj;
+        float cam[3] = {};
+        ClientCamera(cam);
+        const bool turn = g_projOnly && ShadowWorldCamera(view, proj);
+        const auto way = [&](float x, float y, float z, float* o) {
+            if (!turn) { o[0] = x; o[1] = y; o[2] = z; return; }
+            for (int i = 0; i < 3; ++i)
+                o[i] = x * view.m[0][i] + y * view.m[1][i] + z * view.m[2][i];
+        };
+        // A bush is a low tree: its own measure of height, and it gives more for it.
+        const bool  bush = kind == 2;
+        const float force = (std::min)(g_force, 2.2f) * g_cfg.foliage.sway;
+        const float amp = (bush ? 0.11f : 0.17f) * force;
+        float c[kRegs * 4] = {};
+        way(0.0f, 0.0f, 1.0f, c);
+        c[3] = bush ? 1.0f / 2.0f : 1.0f / 8.0f;
+        way(g_dir[0] * amp, g_dir[1] * amp, 0.0f, c + 4);
+        c[7] = 0.7f;
+        way(-g_dir[1] * amp * 0.45f, g_dir[0] * amp * 0.45f, 0.0f, c + 8);
+        c[12] = bush ? 1.5f : 2.0f; c[13] = 0.45f; c[14] = 0.55f;
+        c[15] = leaves ? (bush ? 0.018f : 0.035f) * (std::min)(force, 1.6f) : 0.0f;
+        c[16] = 2.0f; c[17] = -1.0f; c[18] = 3.0f; c[19] = 0.0f;
+        // The waves lie fixed on the land. The wind turns, and with it only the way things bend: waves that turned too
+        // would race past, this far from the map's middle.
+        const float waves[3][3] = { { 0.027f, 0.019f, 0.0f }, { -0.031f, 0.043f, 0.0f }, { 0.61f, 0.47f, 0.73f } };
+        for (int i = 0; i < 3; ++i)
+        {
+            const float* w = waves[i];
+            way(w[0], w[1], w[2], c + 20 + i * 4);
+            const double at = static_cast<double>(w[0]) * cam[0] + static_cast<double>(w[1]) * cam[1] +
+                              static_cast<double>(w[2]) * cam[2] - g_phase[i];
+            c[23 + i * 4] = static_cast<float>(at - floor(at));
+        }
+        set(dev, kFirst, c, kRegs);
+    }
+
+    IDirect3DVertexShader9* Swaying(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs)
+    {
+        const auto it = g_shaders.find(vs);
+        if (it != g_shaders.end())
+            return it->second.ours;
+        Shader s;
+        UINT size = 0;
+        std::vector<DWORD> code, ours;
+        if (SUCCEEDED(vs->lpVtbl->GetFunction(vs, nullptr, &size)) && size >= 8)
+        {
+            code.resize(size / 4);
+            if (SUCCEEDED(vs->lpVtbl->GetFunction(vs, code.data(), &size)) && FoliageSplice(code.data(), code.size(), ours) &&
+                FAILED(dev->lpVtbl->CreateVertexShader(dev, ours.data(), &s.ours)))
+                s.ours = nullptr;
+        }
+        Log("foliage: model shader %p, %u bytes: %s", vs, size, s.ours ? "sways" : "left as it is");
+        g_shaders[vs] = s;
+        return s.ours;
+    }
+
+    // ------------------------------------------------------------------ the leaves
+    constexpr size_t kMaxLeaves = 96;   // textures held, 0.35 MB each at 512 x 512
+    struct Leaf
+    {
+        enum State { kAsked, kPainting, kReady, kRefused } state = kAsked;
+        IDirect3DTexture9* src = nullptr;    // held, so that its address stays its own
+        IDirect3DTexture9* ours = nullptr;
+        uint32_t hash = 0;
+        double   checkAt = 0.0, lastUsed = 0.0;
+        int      checks = 0;
+        unsigned job = 0;
+    };
+    std::unordered_map<IDirect3DBaseTexture9*, Leaf> g_leaves;
+    float g_fillUsed = -1.0f;
+    unsigned g_jobs = 0;
+
+    struct Job
+    {
+        IDirect3DBaseTexture9* key = nullptr;
+        unsigned id = 0;
+        int format = 0, w = 0, h = 0, pitch = 0, ref = 224;
+        float fill = 0.5f;
+        std::vector<uint8_t> bits;
+        bool ok = false;
+        std::vector<std::vector<uint8_t>> levels;   // DXT5
+        double ms = 0.0;
+    };
+    // Never freed: the thread may still be in it when the DLL goes at the client's end.
+    struct Shop
+    {
+        std::mutex m;
+        std::condition_variable cv;
+        std::deque<Job> in, out;
+        bool running = false;
+    };
+    Shop& TheShop() { static Shop* s = new Shop; return *s; }
+
+    void Paint(Job& j)
+    {
+        const double t = Now();
+        LeafImage raw, img, next;
+        if (LeafDecode(j.format, j.bits.data(), j.pitch, j.w, j.h, raw) && LeafPaint(raw, j.fill, j.ref, false, img))
+        {
+            const float cover = LeafCoverage(img, j.ref);
+            for (;;)
+            {
+                const int pitch = (std::max)((img.w + 3) / 4, 1) * 16;
+                j.levels.emplace_back(static_cast<size_t>(pitch) * (std::max)((img.h + 3) / 4, 1));
+                LeafEncodeDxt5(img, j.levels.back().data(), pitch);
+                if (img.w == 1 && img.h == 1)
+                    break;
+                LeafMip(img, j.ref, cover, next);
+                std::swap(img, next);
+            }
+            j.w = raw.w * 2;
+            j.h = raw.h * 2;
+            j.ok = true;
+        }
+        std::vector<uint8_t>().swap(j.bits);
+        j.ms = (Now() - t) * 1000.0;
+    }
+
+    void Worker()
+    {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+        Shop& s = TheShop();
+        for (;;)
+        {
+            Job j;
+            {
+                std::unique_lock<std::mutex> l(s.m);
+                if (!s.cv.wait_for(l, std::chrono::seconds(20), [&] { return !s.in.empty(); }))
+                {
+                    s.running = false;   // nothing to do: gone until it is asked again
+                    return;
+                }
+                j = std::move(s.in.front());
+                s.in.pop_front();
+            }
+            Paint(j);
+            std::lock_guard<std::mutex> l(s.m);
+            s.out.push_back(std::move(j));
+        }
+    }
+
+    uint32_t Hash(const std::vector<uint8_t>& v)
+    {
+        uint32_t h = 2166136261u;
+        for (size_t i = 0; i + 4 <= v.size(); i += 4)
+        {
+            uint32_t w;
+            memcpy(&w, &v[i], 4);
+            h = (h ^ w) * 16777619u;
+        }
+        return h;
+    }
+
+    int Format(D3DFORMAT f)
+    {
+        return f == D3DFMT_DXT1 ? 0 : f == D3DFMT_DXT3 ? 1 : f == D3DFMT_DXT5 ? 2 : f == D3DFMT_A8R8G8B8 ? 3 : -1;
+    }
+
+    // The first level's bytes.
+    bool Copy(IDirect3DTexture9* t, Job& j)
+    {
+        D3DSURFACE_DESC d = {};
+        if (FAILED(t->lpVtbl->GetLevelDesc(t, 0, &d)) || d.Pool != D3DPOOL_MANAGED || Format(d.Format) < 0 || d.Width < 32 ||
+            d.Height < 32 || d.Width > 512 || d.Height > 512)
+            return false;
+        D3DLOCKED_RECT r;
+        if (FAILED(t->lpVtbl->LockRect(t, 0, &r, nullptr, D3DLOCK_READONLY)))
+            return false;
+        j.format = Format(d.Format);
+        j.w = static_cast<int>(d.Width);
+        j.h = static_cast<int>(d.Height);
+        const int rows = j.format == 3 ? j.h : (j.h + 3) / 4;
+        j.pitch = j.format == 3 ? j.w * 4 : (j.w + 3) / 4 * (j.format == 0 ? 8 : 16);
+        j.bits.resize(static_cast<size_t>(rows) * j.pitch);
+        for (int y = 0; y < rows; ++y)
+            memcpy(&j.bits[static_cast<size_t>(y) * j.pitch], static_cast<const uint8_t*>(r.pBits) + y * r.Pitch, j.pitch);
+        t->lpVtbl->UnlockRect(t, 0);
+        return true;
+    }
+
+    void Send(IDirect3DBaseTexture9* key, Leaf& l, Job&& j)
+    {
+        j.key = key;
+        j.id = l.job = ++g_jobs;
+        j.fill = g_cfg.foliage.fill;
+        l.state = Leaf::kPainting;
+        Shop& s = TheShop();
+        std::lock_guard<std::mutex> g(s.m);
+        s.in.push_back(std::move(j));
+        if (!s.running)
+        {
+            s.running = true;
+            std::thread(Worker).detach();
+        }
+        s.cv.notify_one();
+    }
+
+    void DropLeaf(Leaf& l)
+    {
+        SafeRelease(l.ours);
+        SafeRelease(l.src);
+    }
+
+    bool Make(IDirect3DDevice9* dev, const Job& j, IDirect3DTexture9*& out)
+    {
+        if (FAILED(dev->lpVtbl->CreateTexture(dev, j.w, j.h, static_cast<UINT>(j.levels.size()), 0, D3DFMT_DXT5,
+                                              D3DPOOL_MANAGED, &out, nullptr)) || !out)
+            return false;
+        for (UINT i = 0; i < j.levels.size(); ++i)
+        {
+            const int w = (std::max)(j.w >> i, 1), h = (std::max)(j.h >> i, 1);
+            const int pitch = (w + 3) / 4 * 16, rows = (h + 3) / 4;
+            D3DLOCKED_RECT r;
+            if (FAILED(out->lpVtbl->LockRect(out, i, &r, nullptr, 0)))
+            {
+                SafeRelease(out);
+                return false;
+            }
+            for (int y = 0; y < rows; ++y)
+                memcpy(static_cast<uint8_t*>(r.pBits) + y * r.Pitch, &j.levels[i][static_cast<size_t>(y) * pitch], pitch);
+            out->lpVtbl->UnlockRect(out, i);
+        }
+        return true;
+    }
+
+    // Our painting of the texture bound now, or null. The first sight of one only notes it.
+    IDirect3DTexture9* Painted(IDirect3DBaseTexture9* t)
+    {
+        const auto it = g_leaves.find(t);
+        if (it != g_leaves.end())
+        {
+            it->second.lastUsed = g_last;
+            return it->second.ours;
+        }
+        if (g_leaves.size() < kMaxLeaves && t->lpVtbl->GetType(t) == D3DRTYPE_TEXTURE)
+        {
+            Leaf l;
+            l.src = reinterpret_cast<IDirect3DTexture9*>(t);
+            l.src->lpVtbl->AddRef(l.src);
+            l.lastUsed = g_last;
+            g_leaves[t] = l;
+        }
+        return nullptr;
+    }
+}
+
+bool FoliageSplice(const DWORD* code, size_t words, std::vector<DWORD>& out)
+{
+    out.clear();
+    if (words < 4 || code[0] != 0xFFFE0200)
+        return false;
+    int component = -1;
+    for (size_t i = 1; i < words && code[i] != 0xFFFF; i += InstrWords(code[i]))
+    {
+        const DWORD  op = code[i] & 0xFFFF;
+        const size_t n = InstrWords(code[i]);
+        if (i + n > words)
+            return false;
+        if (op == 0xFFFE || op == 31 || op == 81)   // comments, dcl and def: no registers to look at
+            continue;
+        // The first bone's row: c31 with an address register, whose component is in the token after it.
+        for (size_t k = i + 2; k + 1 < i + n && component < 0; ++k)
+            if ((code[k] & 0x80000000) && RegType(code[k]) == 2 && (code[k] & 0x7FF) == 31 && (code[k] & 0x2000))
+                component = (code[k + 1] >> 16) & 3;
+        const DWORD dst = n > 1 ? code[i + 1] : 0;
+        if (op == 9 && RegType(dst) == 4 && (dst & 0x7FF) == 0 && ((dst >> 16) & 15) == 1)
+        {
+            const bool r0 = RegType(code[i + 3]) == 0 && (code[i + 3] & 0x7FF) == 0;
+            const bool c2 = RegType(code[i + 2]) == 2 && (code[i + 2] & 0x7FF) == 2;
+            if (component < 0 || !r0 || !c2)
+                return false;
+            const std::vector<DWORD>& sway = SwayCode(component);
+            if (sway.empty())
+                return false;
+            out.assign(code, code + i);
+            out.insert(out.end(), sway.begin(), sway.end());
+            out.insert(out.end(), code + i, code + words);
+            return true;
+        }
+    }
+    return false;
+}
+
+void FoliageConstants(UINT reg, const float* data, UINT count)
+{
+    if (reg > 5 || reg + count <= 2 || !data)
+        return;
+    for (UINT i = 0; i < count; ++i)
+        if (reg + i >= 2 && reg + i <= 5)
+            memcpy(g_c2 + (reg + i - 2) * 4, data + i * 4, 16);
+    g_c2New = true;
+}
+
+bool FoliageBegin(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, INT base, UINT start, UINT prims, FoliageSetVS setVS,
+                  FoliageSetConst setConst)
+{
+    const FoliageSettings& s = g_cfg.foliage;
+    if (!g_cfg.master || !vs || (!s.enabled && !s.leaves))
+        return false;
+    IDirect3DVertexBuffer9* vb = nullptr;
+    UINT off = 0, stride = 0;
+    if (FAILED(dev->lpVtbl->GetStreamSource(dev, 0, &vb, &off, &stride)) || !vb)
+        return false;
+    vb->lpVtbl->Release(vb);
+    const Key key = { vb, base, start, prims };
+    auto it = g_kinds.find(key);
+    if (it == g_kinds.end() || g_last > it->second.until)
+    {
+        float pos[3];
+        const int k = ShadowDrawPosition(dev, pos) ? MapFoliageAt(pos, 1.5f) : -1;
+        // Not known there: its tile may still be loading. Known ones are looked at again too, as a buffer can be another's.
+        const Kind v = { (std::max)(k, 0), g_last + (k < 0 ? 0.7 : 4.0) };
+        if (it == g_kinds.end())
+            it = g_kinds.emplace(key, v).first;
+        else
+            it->second = v;
+    }
+    const int kind = it->second.kind;
+    if (!kind)
+        return false;
+    DWORD test = 0;
+    dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHATESTENABLE, &test);
+    g_oldTex = nullptr;
+    if (test && s.leaves)
+    {
+        IDirect3DBaseTexture9* t = nullptr;
+        if (SUCCEEDED(dev->lpVtbl->GetTexture(dev, 0, &t)) && t)
+        {
+            if (IDirect3DTexture9* ours = Painted(t))
+            {
+                g_oldTex = t;   // its reference is given back by End
+                dev->lpVtbl->SetTexture(dev, 0, reinterpret_cast<IDirect3DBaseTexture9*>(ours));
+            }
+            else
+                t->lpVtbl->Release(t);
+        }
+    }
+    g_vsIn = false;
+    if (s.enabled && s.sway > 0.0f)
+        if (IDirect3DVertexShader9* ours = Swaying(dev, vs))
+        {
+            if (g_c2New)
+            {
+                g_projOnly = ProjectionAlone(g_c2);
+                g_c2New = false;
+            }
+            SetConstants(dev, kind, test != 0, setConst);
+            setVS(dev, ours);
+            g_vsIn = true;
+            ++g_drawn;
+        }
+    return g_vsIn || g_oldTex;
+}
+
+void FoliageEnd(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, FoliageSetVS setVS)
+{
+    if (g_vsIn)
+        setVS(dev, vs);
+    if (g_oldTex)
+    {
+        dev->lpVtbl->SetTexture(dev, 0, g_oldTex);
+        g_oldTex->lpVtbl->Release(g_oldTex);
+        g_oldTex = nullptr;
+    }
+    g_vsIn = false;
+}
+
+void FoliageFrameEnd(IDirect3DDevice9* dev)
+{
+    const FoliageSettings& s = g_cfg.foliage;
+    const double now = Now();
+    const double dt = g_last > 0.0 ? (std::min)((std::max)(now - g_last, 0.0), 0.1) : 0.0;
+    g_last = now;
+    g_set = -1;   // the constants are the frame's: our other passes may have used the registers
+    g_drawnLast = g_drawn;
+    g_drawn = 0;
+    if (!s.enabled && !s.leaves && g_leaves.empty())
+        return;
+    if (!WindLive(g_dir, g_force))   // Shared Wind off: a light breeze the clouds' way
+    {
+        g_dir[0] = cosf(g_cfg.clouds.windDeg * 0.0174532925f);
+        g_dir[1] = sinf(g_cfg.clouds.windDeg * 0.0174532925f);
+        g_force = 0.8f;
+    }
+    const double pace = 0.7 + 0.3 * g_force;
+    g_phase[0] += dt * pace / 4.6;
+    g_phase[1] += dt * pace / 6.1;
+    g_phase[2] += dt * pace / 1.1;
+    for (double& p : g_phase)
+        p -= floor(p);
+    if (g_kinds.size() > 8192)
+        g_kinds.clear();
+
+    if (!s.leaves || s.fill != g_fillUsed)   // switched off, or another fill: all are painted again
+    {
+        for (auto& kv : g_leaves)
+            DropLeaf(kv.second);
+        g_leaves.clear();
+        g_fillUsed = s.fill;
+        if (!s.leaves)
+            return;
+    }
+    // One finished texture made a frame.
+    Job done;
+    bool have = false;
+    {
+        Shop& shop = TheShop();
+        std::lock_guard<std::mutex> l(shop.m);
+        if (!shop.out.empty())
+        {
+            done = std::move(shop.out.front());
+            shop.out.pop_front();
+            have = true;
+        }
+    }
+    if (have)
+    {
+        const auto it = g_leaves.find(done.key);
+        if (it != g_leaves.end() && it->second.job == done.id)
+        {
+            Leaf& l = it->second;
+            SafeRelease(l.ours);
+            l.state = done.ok && Make(dev, done, l.ours) ? Leaf::kReady : Leaf::kRefused;
+            if (l.state == Leaf::kReady)
+                ++g_painted;
+        }
+        return;
+    }
+    // Else one new one copied, or one looked at again: a texture may have been bound before the client filled it.
+    for (auto it = g_leaves.begin(); it != g_leaves.end(); ++it)
+    {
+        Leaf& l = it->second;
+        const bool again = l.state >= Leaf::kReady && l.checks < 3 && now > l.checkAt;
+        if (l.state != Leaf::kAsked && !again)
+            continue;
+        Job j;
+        if (!Copy(l.src, j))
+        {
+            l.state = Leaf::kRefused;
+            l.checks = 3;
+            return;
+        }
+        const uint32_t h = Hash(j.bits);
+        ++l.checks;
+        l.checkAt = now + 2.0 * l.checks;
+        if (!again || h != l.hash)
+        {
+            l.hash = h;
+            Send(it->first, l, std::move(j));
+        }
+        return;
+    }
+    // The client let go of one, or it was not seen for two minutes: gone. One looked at a second.
+    static double next = 0.0;
+    if (now < next)
+        return;
+    next = now + 1.0;
+    for (auto it = g_leaves.begin(); it != g_leaves.end();)
+    {
+        IDirect3DTexture9* t = it->second.src;
+        t->lpVtbl->AddRef(t);
+        const bool alone = t->lpVtbl->Release(t) == 1;
+        if (alone || now - it->second.lastUsed > 120.0)
+        {
+            DropLeaf(it->second);
+            it = g_leaves.erase(it);
+        }
+        else
+            ++it;
+    }
+}
+
+void FoliageForgetShader(IDirect3DVertexShader9* vs)
+{
+    const auto it = g_shaders.find(vs);
+    if (it == g_shaders.end())
+        return;
+    SafeRelease(it->second.ours);
+    g_shaders.erase(it);
+}
+
+void FoliageReset()
+{
+    for (auto& kv : g_shaders)
+        SafeRelease(kv.second.ours);
+    g_shaders.clear();
+    for (auto& kv : g_leaves)
+        DropLeaf(kv.second);
+    g_leaves.clear();
+    g_kinds.clear();
+    g_set = -1;
+    g_c2New = true;
+}
+
+void FoliageProbe()
+{
+    unsigned n[4] = {};
+    for (const auto& kv : g_leaves)
+        ++n[kv.second.state];
+    Log("foliage: %u draws swayed last frame, %u model shaders known; leaf textures: %u asked, %u being painted, %u ours, "
+        "%u left as they are; wind to north %.2f west %.2f, force %.2f", g_drawnLast,
+        static_cast<unsigned>(g_shaders.size()), n[0], n[1], n[2], n[3], g_dir[0], g_dir[1], g_force);
+}

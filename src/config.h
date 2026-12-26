@@ -932,20 +932,34 @@ struct ClimateSettings
     bool  coast    = true;    // the shared wind follows the coast and the hills (Land and Sea Wind)
 };
 
+// The trees and bushes (foliage.cpp).
+struct FoliageSettings
+{
+    bool  enabled = true;     // they move with the wind (Swaying Trees)
+    float sway    = 1.0f;     // 0..3 (Tree Sway)
+    bool  leaves  = true;     // their leaves painted finer, with the gaps filled (Leafier Trees)
+    float fill    = 0.5f;     // 0..1: how much of the gaps (Leaf Fill)
+};
+
 // The controls of 0.27 in one place: config.cpp reads them, cvars.cpp gives them their sliders and tune.cpp their names.
 // A switch: key (comfy<key>), field, section, INI key, name. A percentage: the same, and its range.
 #define NATURE_SWITCHES(X) \
     X(Climate,        climate.enabled,      "climate", "enabled", "Climate") \
     X(ClimateCoast,   climate.coast,        "climate", "coast",   "Land and Sea Wind") \
-    X(ZoneGrade,      zones.grade,          "zones",   "grade",   "Zone Colors")
+    X(ZoneGrade,      zones.grade,          "zones",   "grade",   "Zone Colors") \
+    X(Trees,          foliage.enabled,      "foliage", "enabled", "Swaying Trees") \
+    X(Leaves,         foliage.leaves,       "foliage", "leaves",  "Leafier Trees")
 #define NATURE_PERCENTS(X) \
     X(ClimateStrength, climate.strength,    "climate", "strength",      "Climate Strength",     0.0f, 2.0f) \
-    X(ZoneGradeStrength, zones.gradeStrength, "zones", "gradeStrength", "Zone Colors Strength", 0.0f, 1.5f)
+    X(ZoneGradeStrength, zones.gradeStrength, "zones", "gradeStrength", "Zone Colors Strength", 0.0f, 1.5f) \
+    X(TreeSway,       foliage.sway,         "foliage", "sway",          "Tree Sway",            0.0f, 3.0f) \
+    X(LeafFill,       foliage.fill,         "foliage", "fill",          "Leaf Fill",            0.0f, 1.0f)
 
 struct Settings
 {
     ZoneSettings zones;
     ClimateSettings climate;
+    FoliageSettings foliage;
     WindSettings wind;
     SkySettings  sky;
     CloudSettings clouds;

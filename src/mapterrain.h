@@ -38,6 +38,8 @@ unsigned MapDoodadsDraw(IDirect3DDevice9* dev, const D3DMATRIX& absToClip, const
 bool MapDoodadCovers(const float pos[3], float tol = 0.5f);
 // The same test for the probe, without marking the doodad as drawn by the client.
 bool MapDoodadAt(const float pos[3], float tol = 0.5f);
+// What stands where a model draw is placed: 1 a tree, 2 a bush or a plant, 0 another doodad, -1 none known there.
+int MapFoliageAt(const float pos[3], float tol);
 // The probe: one line for each tile held, with its doodads (2026-10-03).
 void MapLogTiles(const float from[3]);
 bool MapAnimatedDoodadAt(const float pos[3], float tol);

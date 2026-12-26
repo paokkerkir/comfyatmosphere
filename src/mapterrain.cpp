@@ -1211,6 +1211,8 @@ namespace
     // The game objects' lights (RebuildObjectLights): each display id's, and those in the world.
     std::unordered_map<unsigned, ObjectLight> g_objectLights;   // by display id
     std::vector<MapLight>                  g_objLights;
+    struct FoliageSpot { float p[3]; int kind; };
+    std::unordered_map<long long, std::vector<FoliageSpot>> g_foliageGrid;   // every doodad, the animated too (MapFoliageAt)
     std::unordered_map<long long, std::vector<float>> g_doodadGrid;   // doodads drawn from the files, 4-yard cells
     unsigned                               g_dDrawnLast[2] = {};    // solid, leaf batches drawn into the last map
     unsigned                               g_dTrisLast[2] = {};     // ...and their triangles (2026-10-06)
@@ -1388,8 +1390,51 @@ namespace
         return true;
     }
 
+    // By the model's file name: 1 a tree, 2 a bush or a plant, 0 neither.
+    int FoliageKind(const std::string& name)
+    {
+        std::string n = name.substr(name.find_last_of('\\') + 1);
+        for (char& c : n)
+            c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+        const auto has = [&](std::initializer_list<const char*> words) {
+            for (const char* w : words)
+                if (n.find(w) != std::string::npos)
+                    return true;
+            return false;
+        };
+        if (has({ "STUMP", "LOG", "HUT", "ROOT", "VINE", "LILY", "HOUSE", "SPINE", "PLANTER", "PLANTATION", "FALLEN",
+                  "STREET", "POTTED", "BURNT", "XMAS" }))
+            return 0;
+        if (has({ "TREE", "PALM", "PINE", "CANOPY", "WILLOW" }))
+            return 1;
+        return has({ "BUSH", "SHRUB", "FERN", "PLANT", "CATTAIL", "REED", "CORNSTALK" }) ? 2 : 0;
+    }
+
+    void RebuildFoliage()
+    {
+        g_foliageGrid.clear();
+        std::unordered_map<std::string, int> known;
+        const auto add = [&](const std::vector<float>& p, const std::vector<std::string>& names) {
+            for (size_t i = 0; i < names.size() && i * 3 + 2 < p.size(); ++i)
+            {
+                auto it = known.find(names[i]);
+                if (it == known.end())
+                    it = known.emplace(names[i], FoliageKind(names[i])).first;
+                const float* q = &p[i * 3];
+                g_foliageGrid[CellKey(static_cast<long long>(floorf(q[0] * 0.25f)), static_cast<long long>(floorf(q[1] * 0.25f)))]
+                    .push_back({ { q[0], q[1], q[2] }, it->second });
+            }
+        };
+        for (const auto& kv : g_tiles)
+        {
+            add(kv.second.mesh.dPos, kv.second.mesh.dName);
+            add(kv.second.mesh.dAnim, kv.second.mesh.dAnimName);
+        }
+    }
+
     void RebuildDoodadCover()
     {
+        RebuildFoliage();
         g_doodadGrid.clear();
         for (const auto& kv : g_tiles)
         {
@@ -2699,6 +2744,31 @@ bool MapDoodadAt(const float pos[3], float tol)
                     return true;
         }
     return false;
+}
+
+int MapFoliageAt(const float pos[3], float tol)
+{
+    const long long cx = static_cast<long long>(floorf(pos[0] * 0.25f)), cy = static_cast<long long>(floorf(pos[1] * 0.25f));
+    float best = tol * tol;
+    int   kind = -1;
+    for (long long ox = -1; ox <= 1; ++ox)
+        for (long long oy = -1; oy <= 1; ++oy)
+        {
+            const auto it = g_foliageGrid.find(CellKey(cx + ox, cy + oy));
+            if (it == g_foliageGrid.end())
+                continue;
+            for (const FoliageSpot& s : it->second)
+            {
+                const float dx = s.p[0] - pos[0], dy = s.p[1] - pos[1], dz = s.p[2] - pos[2];
+                const float d = dx * dx + dy * dy + dz * dz;
+                if (d < best)
+                {
+                    best = d;
+                    kind = s.kind;
+                }
+            }
+        }
+    return kind;
 }
 
 void MapLogTiles(const float from[3])
