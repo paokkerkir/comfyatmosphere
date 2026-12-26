@@ -117,6 +117,10 @@ namespace
         { "wind.strength",       "Wind Strength" },
         { "wind.gusts",          "Wind Gusts" },
         { "wind.storms",         "Wind in Storms" },
+#define NATURE_TUNE(key, field, sec, name, label, ...) { sec "." name, label },
+        NATURE_SWITCHES(NATURE_TUNE)
+        NATURE_PERCENTS(NATURE_TUNE)
+#undef NATURE_TUNE
         { "sunShadows.riseFrom", "Low Sun From" },
         { "sunShadows.highest",  "Highest Sun" },
         { "headlight.enabled",   "Headlights" },

@@ -16,6 +16,9 @@ struct ZoneLook
     float       cloudDetail = 1.0f, cloudPuff = 0.0f;   // from the table only
     float       cloudBrightness = 1.0f, cloudSpeed = 1.0f, cloudWeather = 1.0f;
     float       cloudSkyTint = -1.0f;                    // below 0: Sky Tint, the slider
+    float       warmth = 0.5f, humidity = 0.5f, fog = 1.0f, haze = 1.0f;   // climate.cpp
+    int         gradeDay = -1, gradeNight = -1;          // the world's tint, 0x80 a channel changes nothing
+    float       saturation = 1.0f;
     std::string preset;                                  // the INI's [Preset:...] it takes part in, or empty
 };
 
@@ -38,6 +41,9 @@ float ZoneCloudOpacity(float opacity);
 float ZoneCloudSoftness(float softness);
 float ZoneCloudPuffiness(float puffiness);
 
+
+// The colours over the world (grade.cpp): the tint a channel is multiplied by, and the saturation; false: none.
+bool  ZoneGradeNow(float night, float tint[3], float& saturation);
 
 // The wind. dir points where it blows to, x north and y west; strength 1 is a breeze.
 bool  WindLive(float dir[2], float& strength);

@@ -9,6 +9,7 @@
 #endif
 #include "zones.h"
 
+#include "climate.h"
 #include "client.h"
 #include "common.h"
 #include "config.h"
@@ -34,6 +35,17 @@ namespace
 #include "zonetable.inc"
     };
 
+    struct Air
+    {
+        int   id;
+        float warmth, humidity, fog, haze;
+        int   gradeDay, gradeNight;
+        float saturation;
+    };
+    const Air kAirs[] = {
+#include "climatetable.inc"
+    };
+
     // What is on screen, on its way to the zone's values.
     struct State
     {
@@ -41,6 +53,7 @@ namespace
         float deep[3] = {}, absorb[3] = {};
         float clarity = 1.0f, waves = 1.0f, profile = 0.0f;
         float cover = 1.0f, thickness = 1.0f, detail = 1.0f, puff = 0.0f;
+        float day[3] = { 1.0f, 1.0f, 1.0f }, night[3] = { 1.0f, 1.0f, 1.0f }, saturation = 1.0f;
     };
     State  g_now;
     bool   g_primed = false;
@@ -50,6 +63,7 @@ namespace
 
     renderer::WindSystem g_wind;
     double               g_drift[2] = {};
+    float                g_dir[2] = { 1.0f, 0.0f }, g_force = 0.0f;   // the wind once the land has bent it (climate.cpp)
 
     constexpr float kFade = 4.0f;   // seconds a border takes, to 95%
 
@@ -85,6 +99,14 @@ namespace
         }
         if (s.waves)
             t.waves = z.waves;
+        if (s.grade)
+        {
+            if (z.gradeDay >= 0)
+                Channels(z.gradeDay, 128.0f, t.day);
+            if (z.gradeNight >= 0)
+                Channels(z.gradeNight, 128.0f, t.night);
+            t.saturation = z.saturation;
+        }
         if (s.clouds)
         {
             t.cover = z.cloudCover;
@@ -119,6 +141,12 @@ namespace
         to(g_now.thickness, t.thickness);
         to(g_now.detail, t.detail);
         to(g_now.puff, t.puff);
+        for (int i = 0; i < 3; ++i)
+        {
+            to(g_now.day[i], t.day[i]);
+            to(g_now.night[i], t.night[i]);
+        }
+        to(g_now.saturation, t.saturation);
     }
 
     void WindFrame(float dt)
@@ -138,14 +166,18 @@ namespace
         const renderer::WindState& n = g_wind.Update({ kind, grade }, dt);
         const CloudSettings& cl = g_cfg.clouds;
         const float a = cl.windDeg * 0.0174532925f;
-        g_drift[0] += (n.direction.x * n.strength - cosf(a)) * cl.windSpeed * renderer::WindDelta(dt);
-        g_drift[1] += (n.direction.y * n.strength - sinf(a)) * cl.windSpeed * renderer::WindDelta(dt);
+        g_dir[0] = n.direction.x;
+        g_dir[1] = n.direction.y;
+        g_force = n.strength;
+        ClimateWind(dt, g_dir, g_force);
+        g_drift[0] += (g_dir[0] * g_force - cosf(a)) * cl.windSpeed * renderer::WindDelta(dt);
+        g_drift[1] += (g_dir[1] * g_force - sinf(a)) * cl.windSpeed * renderer::WindDelta(dt);
     }
 
     // The sea under the wind (friends-graphics, WaterSeaState.h): a swell is left in a calm.
     float SeaEnergy()
     {
-        return g_cfg.wind.enabled ? 0.2f + 0.8f * g_wind.State().strength : 1.0f;
+        return g_cfg.wind.enabled ? 0.2f + 0.8f * g_force : 1.0f;
     }
 
     float Agitation()
@@ -171,6 +203,13 @@ ZoneLook ZoneLookOf(int id, bool withIni)
             z.deep = r.deep; z.tint = r.tint; z.absorb = r.absorb;
             z.clarity = r.clarity; z.waves = r.waves;
             z.cloudCover = r.cover; z.cloudThickness = r.thickness; z.cloudDetail = r.detail; z.cloudPuff = r.puff;
+            break;
+        }
+    for (const Air& a : kAirs)
+        if (a.id == id)
+        {
+            z.warmth = a.warmth; z.humidity = a.humidity; z.fog = a.fog; z.haze = a.haze;
+            z.gradeDay = a.gradeDay; z.gradeNight = a.gradeNight; z.saturation = a.saturation;
             break;
         }
     // The cloud presets, one look shared by several zones. They go before the table: a zone in one takes no clouds from
@@ -209,6 +248,13 @@ ZoneLook ZoneLookOf(int id, bool withIni)
                 if (o.cloudSpeed >= 0.0f) z.cloudSpeed = o.cloudSpeed;
                 if (o.cloudSkyTint >= 0.0f) z.cloudSkyTint = o.cloudSkyTint;
                 if (o.cloudWeather >= 0.0f) z.cloudWeather = o.cloudWeather;
+                if (o.gradeDay != kZoneUnset) z.gradeDay = o.gradeDay;
+                if (o.gradeNight != kZoneUnset) z.gradeNight = o.gradeNight;
+                if (o.warmth >= 0.0f) z.warmth = o.warmth;
+                if (o.humidity >= 0.0f) z.humidity = o.humidity;
+                if (o.fog >= 0.0f) z.fog = o.fog;
+                if (o.haze >= 0.0f) z.haze = o.haze;
+                if (o.saturation >= 0.0f) z.saturation = o.saturation;
                 break;
             }
     if (z.name.empty())
@@ -250,11 +296,15 @@ void ZonesFrameEnd()
         }
     }
     const ZoneSettings& s = g_cfg.zones;
-    if (s.water || s.waves || s.clouds || g_now.colour > 0.0f || g_now.profile > 0.0f || g_now.waves != 1.0f ||
+    const bool snap = !g_primed;
+    const ZoneLook look = ZoneLookOf(g_zone, true);
+    if (s.water || s.waves || s.clouds || s.grade || g_now.saturation != 1.0f || g_now.day[0] != 1.0f ||
+        g_now.night[0] != 1.0f || g_now.colour > 0.0f || g_now.profile > 0.0f || g_now.waves != 1.0f ||
         g_now.clarity != 1.0f)
-        Ease(Target(ZoneLookOf(g_zone, true)), g_primed ? 1.0f - expf(-3.0f * dt / kFade) : 1.0f);
+        Ease(Target(look), g_primed ? 1.0f - expf(-3.0f * dt / kFade) : 1.0f);
     if (g_zone > 0)
         g_primed = true;
+    ClimateFrame(dt, look, snap);
     WindFrame(dt);
 }
 
@@ -264,6 +314,7 @@ void ZonesLeaveWorld()
     g_seen = 0;
     g_last = 0.0;
     g_drift[0] = g_drift[1] = 0.0;
+    ClimateLeaveWorld();
 }
 
 void ZoneWaterColour(float deep[3], float absorb[3])
@@ -300,7 +351,7 @@ float ZoneWhitecaps()
     const float c = g_cfg.water.whitecaps;
     if (!SeaChanged())
         return c;
-    const float air = g_cfg.wind.enabled ? g_wind.State().strength : 1.0f;
+    const float air = g_cfg.wind.enabled ? g_force : 1.0f;
     return (std::min)(c * air * (0.45f + 0.55f * Agitation()), 1.0f);
 }
 
@@ -311,7 +362,7 @@ bool ZoneCloudsOn()
 
 float ZoneCloudCover(float cover)
 {
-    return ZoneCloudsOn() ? cover * g_now.cover : cover;
+    return (ZoneCloudsOn() ? cover * g_now.cover : cover) * ClimateCloud();
 }
 
 float ZoneCloudOpacity(float opacity)
@@ -330,14 +381,26 @@ float ZoneCloudPuffiness(float puffiness)
 }
 
 
+bool ZoneGradeNow(float night, float tint[3], float& saturation)
+{
+    const float k = g_cfg.zones.gradeStrength;
+    float far1 = 0.0f;
+    for (int i = 0; i < 3; ++i)
+    {
+        tint[i] = 1.0f + (g_now.day[i] + (g_now.night[i] - g_now.day[i]) * night - 1.0f) * k;
+        far1 = (std::max)(far1, fabsf(tint[i] - 1.0f));
+    }
+    saturation = (std::max)(1.0f + (g_now.saturation - 1.0f) * k, 0.0f);
+    return far1 > 0.004f || fabsf(saturation - 1.0f) > 0.004f;
+}
+
 bool WindLive(float dir[2], float& strength)
 {
     if (!g_cfg.wind.enabled)
         return false;
-    const renderer::WindState& n = g_wind.State();
-    dir[0] = n.direction.x;
-    dir[1] = n.direction.y;
-    strength = n.strength;
+    dir[0] = g_dir[0];
+    dir[1] = g_dir[1];
+    strength = g_force;
     return true;
 }
 

@@ -3135,6 +3135,11 @@ for _, setting in ipairs({
     { "comfyZoneWaterStrength", "Zone Water Strength", "How much of the zone's colour and clarity the water takes, in percent.", "comfyZoneWater", 100, 5 },
     { "comfyZoneWaves", "Zone Waves", "Calm ponds inland, rough water on open coasts. Multiplies Wave Height and the open water's foam." },
     { "comfyZoneClouds", "Zone Clouds", "The clouds follow the zone: their cover, thickness, brightness, speed and tint. Few over deserts, heavy over mountains. Rain still closes the sky. Replaces Cloud Zone Presets." },
+    { "comfyZoneGrade", "Zone Colors", "A light tint and colour strength for each zone, by day and by night: warm Westfall, cold and pale Duskwood." },
+    { "comfyZoneGradeStrength", "Zone Colors Strength", "How much of the zone's tint the view takes, in percent.", "comfyZoneGrade", 150, 5 },
+    { "comfyClimate", "Climate", "Each zone has its warmth and moisture, moved by height, water, the hour and rain. Dry air is clear with few clouds, damp air foggy." },
+    { "comfyClimateStrength", "Climate Strength", "How far the climate moves the fog, the haze and the clouds, in percent.", "comfyClimate", 200, 10 },
+    { "comfyClimateCoast", "Land and Sea Wind", "By day the wind comes in from the sea, at night it blows out to it. Ridges have more wind, valleys less. Needs Shared Wind." },
     { "comfyWind", "Shared Wind", "One wind for the clouds, the fog, the grass, the sea and the rain. It gusts, turns slowly and rises in storms. While it is on, your clouds are your own: other players see theirs elsewhere." },
     { "comfyWindStrength", "Wind Strength", "How hard it blows, in percent. 100 is a breeze.", "comfyWind", 200, 10 },
     { "comfyWindGusts", "Wind Gusts", "How much the wind comes and goes, in percent.", "comfyWind", 100, 5 },
@@ -3213,7 +3218,8 @@ local WINDOW_SECTIONS = {
 	{ "Color", { "comfyColor", "comfyDaySaturation", "comfyNightSaturation", "comfyGameGlow" } },
 	{ "Grass", { "comfyGrass", "comfyGrassWind", "comfyGrassSpeed", "comfyGrassWaveLength", "comfyGrassWindDir",
 	             "comfyGrassLean", "comfyGrassParting", "comfyGrassPartingRadius", "frillDensity" } },
-	{ "Zones", { "comfyZoneWater", "comfyZoneWaterStrength", "comfyZoneWaves", "comfyZoneClouds",
+	{ "Zones", { "comfyZoneWater", "comfyZoneWaterStrength", "comfyZoneWaves", "comfyZoneClouds", "comfyZoneGrade", "comfyZoneGradeStrength",
+	             "comfyClimate", "comfyClimateStrength", "comfyClimateCoast",
 	             "comfyWind", "comfyWindStrength", "comfyWindGusts", "comfyWindStorms" } },
 	{ "Water", { "comfyWater", "comfyWaterZoneSaturation", "comfyWaterSunset", "comfyWaterBright", "comfyWaterClarity", "comfyWaterReflect", "comfyWaterObjects", "comfyWaterBend", "comfyWaterCover", "comfyWaterFoam", "comfyWaterFoamDrawn", "comfyWaterFoamSize", "comfyWaterFoamReach", "comfyWaterFoamEdge", "comfyWaterWakeFoam", "comfyWaterShipWake", "comfyWaterShipForward", "comfyWaterShipDepth", "comfyWaterLakeSwash", "comfyWaterLakeFoam", "comfyWaterLakeWaves", "comfyWaterRain", "comfyWaterObjectFoam", "comfyWaterObjectFoamWidth", "comfyWaterOpenFoam", "comfyWaterOpenFoamAmount", "comfyWaterSwash", "comfyWaterSwashHeight", "comfyWaterSwashLength", "comfyWaterSwashSpeed", "comfyWaterWetSand", "comfyWaterWetSandDistance", "comfyWaterWake", "comfyWaterRippleDepth", "comfyWaterRippleMoving", "comfyWaterRippleSpread", "comfyWaterRippleSpreadMoving", "comfyWaterJumpRipple",
 	             "comfyWaterEdge", "comfyWaterEdgeWidth",
@@ -3601,6 +3607,8 @@ zoneEditor.lookFields = {
 	{ "Water Colour", "The colour deep water turns, as RRGGBB. Empty: the sky's colour, as without Zone Water." },
 	{ "Water Tint", "Multiplies the water colour. 808080 changes nothing." },
 	{ "Absorption", "What the water takes out of the light: E88F66 takes red first, so things under it turn blue." },
+	{ "Day Tint", "Multiplies the whole view's colours by day. 808080 changes nothing, 8A8478 is warm, 7A808A cold." },
+	{ "Night Tint", "The same at night." },
 	{ "Clarity %", "How far you see into the water, times Water Clarity." },
 	{ "Waves %", "The swell, the small waves and the open water's foam. 50 is a calm pond, 150 a rough coast." },
 	{ "Cloud Cover %", "How much of the sky the clouds cover, times Cloud Cover." },
@@ -3609,6 +3617,11 @@ zoneEditor.lookFields = {
 	{ "Cloud Speed %", "Times the clouds' speed. Stylized clouds only." },
 	{ "Cloud Sky Tint %", "How much of the sky's colour the clouds take, in place of Sky Tint. Stylized clouds only." },
 	{ "Cloud Weather %", "How fast rain clouds gather and clear." },
+	{ "Warmth %", "0 is Winterspring, 50 mild, 100 Tanaris. Nights, rain and heights cool it." },
+	{ "Humidity %", "0 is a desert, 100 a swamp. Damp air makes thicker fog and haze and more clouds." },
+	{ "Fog %", "Times the fog this climate gives." },
+	{ "Haze %", "Times the haze over far hills." },
+	{ "Saturation %", "Times the view's colour strength." },
 };
 
 zoneEditor.LookSwatch = function(field)
@@ -3684,7 +3697,7 @@ zoneEditor.BuildLook = function(parent, y)
 		local field = CreateFrame("EditBox", "ComfyAtmosphereZoneLookValue" .. i, parent, "InputBoxTemplate");
 		field:SetWidth(52);
 		field:SetHeight(20);
-		field:SetPoint("TOPRIGHT", parent, "TOPRIGHT", i <= 3 and -30 or -8, y);
+		field:SetPoint("TOPRIGHT", parent, "TOPRIGHT", i <= 5 and -30 or -8, y);
 		field:SetAutoFocus(false);
 		field:SetMaxLetters(6);
 		field.comfyInfo = info;
@@ -3697,7 +3710,7 @@ zoneEditor.BuildLook = function(parent, y)
 			GameTooltip:Show();
 		end);
 		field:SetScript("OnLeave", WindowTooltipHide);
-		if i <= 3 then
+		if i <= 5 then
 			local pick = CreateFrame("Button", nil, parent);
 			pick:SetWidth(16);
 			pick:SetHeight(16);
@@ -3716,7 +3729,7 @@ zoneEditor.BuildLook = function(parent, y)
 		local values = { look.zone };
 		for i, field in ipairs(look.fields) do
 			local value = field:GetText();
-			if i <= 3 then
+			if i <= 5 then
 				if value == "" then
 					value = "none";
 				elseif not string.find(value, "^%x%x%x%x%x%x$") then
@@ -3749,7 +3762,7 @@ zoneEditor.LookReply = function(reply)
 		look.reset:Disable();
 		return true, true;
 	end
-	local _, _, zone, values, name = string.find(reply, "^zone%-look (%d+) (%w+ %w+ %w+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+) (.+)$");
+	local _, _, zone, values, name = string.find(reply, "^zone%-look (%d+) (%w+ %w+ %w+ %w+ %w+" .. string.rep(" %d+", 13) .. ") (.+)$");
 	if not zone then
 		return false;
 	end

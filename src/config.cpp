@@ -283,6 +283,8 @@ namespace
             o.deep = ReadZoneColour(sec, L"Deep", ini);
             o.tint = ReadZoneColour(sec, L"Tint", ini);
             o.absorb = ReadZoneColour(sec, L"Absorb", ini);
+            o.gradeDay = ReadZoneColour(sec, L"DayTint", ini);
+            o.gradeNight = ReadZoneColour(sec, L"NightTint", ini);
             const auto read = [&](const wchar_t* key, float lo, float hi) {
                 const float v = ReadSectionF(sec, key, -1.0f, ini);
                 return v < 0.0f ? -1.0f : Clamp(v, lo, hi);
@@ -295,6 +297,11 @@ namespace
             o.cloudSpeed      = read(L"CloudSpeed", 0.0f, 10.0f);
             o.cloudSkyTint    = read(L"CloudSkyTint", 0.0f, 2.0f);
             o.cloudWeather    = read(L"CloudWeather", 0.05f, 10.0f);
+            o.warmth     = read(L"Warmth", 0.0f, 1.0f);
+            o.humidity   = read(L"Humidity", 0.0f, 1.0f);
+            o.fog        = read(L"Fog", 0.0f, 4.0f);
+            o.haze       = read(L"Haze", 0.0f, 4.0f);
+            o.saturation = read(L"Saturation", 0.0f, 2.0f);
             z.overrides.push_back(std::move(o));
         }
     }
@@ -523,6 +530,12 @@ void LoadSettings(const wchar_t* ini)
     if (oldSwitch >= 0 && !ConfigOverrides().count("zones.clouds"))
         s.zones.clouds = oldSwitch != 0 || GetPrivateProfileIntW(L"zones", L"clouds", 0, ini) != 0;
     LoadZoneOverrides(s.zones, ini);
+#define NATURE_LOAD(key, field, sec, name, label) s.field = GetB(L##sec, L##name, s.field, ini);
+    NATURE_SWITCHES(NATURE_LOAD)
+#undef NATURE_LOAD
+#define NATURE_LOAD(key, field, sec, name, label, lo, hi) s.field = Clamp(GetF(L##sec, L##name, s.field, ini), lo, hi);
+    NATURE_PERCENTS(NATURE_LOAD)
+#undef NATURE_LOAD
     s.wind.enabled  = GetB(L"wind", L"enabled", s.wind.enabled, ini);
     s.wind.strength = Clamp(GetF(L"wind", L"strength", s.wind.strength, ini), 0.0f, 2.0f);
     s.wind.gusts    = Clamp(GetF(L"wind", L"gusts", s.wind.gusts, ini), 0.0f, 1.0f);

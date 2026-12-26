@@ -52,6 +52,7 @@ add_library(comfyatmos SHARED
     src/headlight.cpp
     src/shadercache.cpp
     src/memtrace.cpp
+    src/climate.cpp
     src/clouds.cpp
     src/zones.cpp
     src/cloudshapes.cpp

@@ -901,6 +901,8 @@ struct ZoneOverride
     // Below 0: unset.
     float       clarity = -1.0f, waves = -1.0f, cloudCover = -1.0f, cloudThickness = -1.0f;
     float       cloudBrightness = -1.0f, cloudSpeed = -1.0f, cloudSkyTint = -1.0f, cloudWeather = -1.0f;
+    int         gradeDay = kZoneUnset, gradeNight = kZoneUnset;
+    float       warmth = -1.0f, humidity = -1.0f, fog = -1.0f, haze = -1.0f, saturation = -1.0f;
 };
 struct ZoneSettings
 {
@@ -908,6 +910,8 @@ struct ZoneSettings
     float waterStrength = 1.0f;   // 0..1: how much of it (Zone Water Strength)
     bool  waves  = false;         // calm ponds, rough coasts (Zone Waves)
     bool  clouds = true;          // the clouds' cover, thickness, brightness, speed and tint (Zone Clouds)
+    bool  grade  = true;          // the zone's tint and saturation over the world, by day and night (Zone Colors)
+    float gradeStrength = 0.6f;   // 0..1.5: how much of it (Zone Colors Strength)
     std::vector<ZoneOverride> overrides;
 };
 
@@ -920,9 +924,28 @@ struct WindSettings
     float storms   = 1.0f;    // 0..2: how much rain, snow and sand raise it (Wind in Storms)
 };
 
+// Warmth and moisture by zone, height, water, hour and rain: the fog, the far haze and the clouds (climate.cpp).
+struct ClimateSettings
+{
+    bool  enabled  = true;    // (Climate)
+    float strength = 1.0f;    // 0..2: how far it moves them (Climate Strength)
+    bool  coast    = true;    // the shared wind follows the coast and the hills (Land and Sea Wind)
+};
+
+// The controls of 0.27 in one place: config.cpp reads them, cvars.cpp gives them their sliders and tune.cpp their names.
+// A switch: key (comfy<key>), field, section, INI key, name. A percentage: the same, and its range.
+#define NATURE_SWITCHES(X) \
+    X(Climate,        climate.enabled,      "climate", "enabled", "Climate") \
+    X(ClimateCoast,   climate.coast,        "climate", "coast",   "Land and Sea Wind") \
+    X(ZoneGrade,      zones.grade,          "zones",   "grade",   "Zone Colors")
+#define NATURE_PERCENTS(X) \
+    X(ClimateStrength, climate.strength,    "climate", "strength",      "Climate Strength",     0.0f, 2.0f) \
+    X(ZoneGradeStrength, zones.gradeStrength, "zones", "gradeStrength", "Zone Colors Strength", 0.0f, 1.5f)
+
 struct Settings
 {
     ZoneSettings zones;
+    ClimateSettings climate;
     WindSettings wind;
     SkySettings  sky;
     CloudSettings clouds;

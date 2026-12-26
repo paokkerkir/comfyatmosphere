@@ -186,6 +186,10 @@ namespace
 #undef CLOUD_ENUM
                 kHeadlights, kHeadStrength, kHeadAir, kHeadLength, kHeadAngle,
                 kWaterObjects,
+#define NATURE_ENUM(key, ...) kNature##key,
+                NATURE_SWITCHES(NATURE_ENUM)
+                NATURE_PERCENTS(NATURE_ENUM)
+#undef NATURE_ENUM
                 kKnobs };
 
     const char* const kNames[kKnobs] = {
@@ -436,6 +440,10 @@ namespace
         "comfyHeadlightAngle",
         // Water Reflections (2026-11-22): [water] objects as a percentage.
         "comfyWaterObjects",
+#define NATURE_NAME(key, ...) "comfy" #key,
+        NATURE_SWITCHES(NATURE_NAME)
+        NATURE_PERCENTS(NATURE_NAME)
+#undef NATURE_NAME
     };
 
     // The Debug View slider: one number for every effect's debug view, so a view is one move in the
@@ -745,6 +753,12 @@ namespace
         case kZoneWaterStrength: snprintf(out, cap, "%.0f", s.zones.waterStrength * 100.0f); break;   // percent
         case kZoneWaves:         snprintf(out, cap, "%d", s.zones.waves ? 1 : 0); break;
         case kZoneClouds:        snprintf(out, cap, "%d", s.zones.clouds ? 1 : 0); break;
+#define NATURE_TEXT(key, field, ...) case kNature##key: snprintf(out, cap, "%d", s.field ? 1 : 0); break;
+        NATURE_SWITCHES(NATURE_TEXT)
+#undef NATURE_TEXT
+#define NATURE_TEXT(key, field, ...) case kNature##key: snprintf(out, cap, "%.0f", s.field * 100.0f); break;
+        NATURE_PERCENTS(NATURE_TEXT)
+#undef NATURE_TEXT
         case kWind:              snprintf(out, cap, "%d", s.wind.enabled ? 1 : 0); break;
         case kWindStrength:      snprintf(out, cap, "%.0f", s.wind.strength * 100.0f); break;   // percent
         case kWindGusts:         snprintf(out, cap, "%.0f", s.wind.gusts * 100.0f); break;      // percent
@@ -1028,6 +1042,13 @@ namespace
         if (c[kZoneWaterStrength].seen) s.zones.waterStrength = Clamp(c[kZoneWaterStrength].value * 0.01f, 0.0f, 1.0f);
         if (c[kZoneWaves].seen)         s.zones.waves = c[kZoneWaves].value != 0.0f;
         if (c[kZoneClouds].seen)        s.zones.clouds = c[kZoneClouds].value != 0.0f;
+#define NATURE_APPLY(key, field, ...) if (c[kNature##key].seen) s.field = c[kNature##key].value != 0.0f;
+        NATURE_SWITCHES(NATURE_APPLY)
+#undef NATURE_APPLY
+#define NATURE_APPLY(key, field, sec, name, label, lo, hi) \
+        if (c[kNature##key].seen) s.field = Clamp(c[kNature##key].value * 0.01f, lo, hi);
+        NATURE_PERCENTS(NATURE_APPLY)
+#undef NATURE_APPLY
         if (c[kWind].seen)              s.wind.enabled = c[kWind].value != 0.0f;
         if (c[kWindStrength].seen)      s.wind.strength = Clamp(c[kWindStrength].value * 0.01f, 0.0f, 2.0f);
         if (c[kWindGusts].seen)         s.wind.gusts = Clamp(c[kWindGusts].value * 0.01f, 0.0f, 1.0f);
@@ -1261,9 +1282,10 @@ namespace
     }
 
     // The addon's zone editor (2026-12-26). "zonelook": the zone you are in, as
-    // "zone-look id deep tint absorb clarity waves cover thickness brightness speed skytint weather name", colours in
+    // "zone-look id deep tint absorb daytint nighttint clarity waves cover thickness brightness speed skytint weather warmth
+    // humidity fog haze saturation name", colours in
     // hex or none, the rest in percent. "zonelook reset id" goes back to the built-in values, "zonelook id deep ...
-    // weather" writes what differs to [Zone:id].
+    // saturation" writes what differs to [Zone:id].
     std::vector<std::string> ZoneLookTune(const char* args, bool& reloaded)
     {
         const int zone = ZoneCurrent();
@@ -1274,16 +1296,19 @@ namespace
             snprintf(t, sizeof(t), "%06X", static_cast<unsigned>(c));
             return c < 0 ? std::string("none") : std::string(t);
         };
-        constexpr int kNumbers = 8;
+        constexpr int kNumbers = 13, kHues = 5;
         const struct { const char* key; float lo, hi; } kFields[kNumbers] = {
             { "Clarity", 0.1f, 4.0f }, { "Waves", 0.0f, 3.0f }, { "CloudCover", 0.0f, 3.0f },
             { "CloudThickness", 0.0f, 3.0f }, { "CloudBrightness", 0.0f, 4.0f }, { "CloudSpeed", 0.0f, 10.0f },
-            { "CloudSkyTint", 0.0f, 2.0f }, { "CloudWeather", 0.05f, 10.0f } };
-        const char* const kColours[3] = { "Deep", "Tint", "Absorb" };
+            { "CloudSkyTint", 0.0f, 2.0f }, { "CloudWeather", 0.05f, 10.0f },
+            { "Warmth", 0.0f, 1.0f }, { "Humidity", 0.0f, 1.0f }, { "Fog", 0.0f, 4.0f }, { "Haze", 0.0f, 4.0f },
+            { "Saturation", 0.0f, 2.0f } };
+        const char* const kColours[kHues] = { "Deep", "Tint", "Absorb", "DayTint", "NightTint" };
         const ZoneLook z = ZoneLookOf(zone, true);
         const float shown[kNumbers] = { z.clarity, z.waves, z.cloudCover, z.cloudThickness, z.cloudBrightness, z.cloudSpeed,
-            z.cloudSkyTint < 0.0f ? g_cfg.clouds.tintMix : z.cloudSkyTint, z.cloudWeather };
-        const std::string shownColour[3] = { hex(z.deep), hex(z.tint), hex(z.absorb) };
+            z.cloudSkyTint < 0.0f ? g_cfg.clouds.tintMix : z.cloudSkyTint, z.cloudWeather,
+            z.warmth, z.humidity, z.fog, z.haze, z.saturation };
+        const std::string shownColour[kHues] = { hex(z.deep), hex(z.tint), hex(z.absorb), hex(z.gradeDay), hex(z.gradeNight) };
         const auto percent = [](float x) { return static_cast<int>(x * 100.0f + 0.5f); };
         if (!*args)
         {
@@ -1296,15 +1321,16 @@ namespace
         }
         int id = 0;
         float v[kNumbers] = {};
-        std::string colour[3];
+        std::string colour[kHues];
         const bool reset = sscanf_s(args, "reset %d", &id) == 1;
         if (!reset)
         {
-            char c[3][8] = {};
-            if (sscanf_s(args, "%d %7s %7s %7s %f %f %f %f %f %f %f %f", &id, c[0], 8u, c[1], 8u, c[2], 8u, &v[0], &v[1],
-                         &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) != 4 + kNumbers)
+            char c[kHues][8] = {};
+            if (sscanf_s(args, "%d %7s %7s %7s %7s %7s %f %f %f %f %f %f %f %f %f %f %f %f %f", &id, c[0], 8u, c[1], 8u,
+                         c[2], 8u, c[3], 8u, c[4], 8u, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8],
+                         &v[9], &v[10], &v[11], &v[12]) != 1 + kHues + kNumbers)
                 return { "Enter a number in every zone field." };
-            for (int i = 0; i < 3; ++i)
+            for (int i = 0; i < kHues; ++i)
             {
                 const bool six = strlen(c[i]) == 6 && strspn(c[i], "0123456789abcdefABCDEF") == 6;
                 if (!six && _stricmp(c[i], "none") != 0)
@@ -1326,7 +1352,7 @@ namespace
         if (reset && std::none_of(g_cfg.zones.overrides.begin(), g_cfg.zones.overrides.end(),
                                   [id](const ZoneOverride& o) { return o.id == id; }))
             return { "zone-look-saved", "Nothing was changed." };
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < kHues; ++i)
             if (reset || _stricmp(colour[i].c_str(), shownColour[i].c_str()) != 0)
                 values[prefix + kColours[i]] = colour[i];
         for (int i = 0; i < kNumbers; ++i)
