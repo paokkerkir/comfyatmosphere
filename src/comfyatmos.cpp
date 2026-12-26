@@ -3704,7 +3704,16 @@ namespace
             g_oLockVB, g_oLockIB);
     }
 
-    // A throwaway device names DXVK's shared device vtable; see comfygrass's AttachToDxvk for the why.
+    // A 1x1 device names DXVK's shared device vtable; see comfygrass's AttachToDxvk for the why.
+    // It is kept until the game ends (2026-12-26). Destroyed here, it closed WoW at the next graphics restart (MSAA,
+    // resolution, window mode): RivaTuner's overlay (RTSSHooks.dll) then submitted on a queue of a device that was
+    // gone, and vulkan-1.dll ended the process with no crash report. That needed only this device made and destroyed
+    // on this thread and the game's old device still referenced by another mod; none of our hooks had to be in place.
+    // It never presents, and costs about 48 MB of address space (measured). Not left out: other mods watch the same CreateDevice slot until they see
+    // a first device, and ours has been that device.
+    IDirect3D9*       g_probeApi = nullptr;
+    IDirect3DDevice9* g_probeDev = nullptr;
+
     bool AttachToDxvk()
     {
         HMODULE d3d9 = GetModuleHandleA("d3d9.dll");
@@ -3763,6 +3772,9 @@ namespace
             return false;
         }
 
+        g_probeApi = d3d;
+        g_probeDev = probe;
+
         // The old name of this DLL (comfyfog.dll until v0.10.0-alpha, 2026-10-06) still in dlls.txt: two copies would
         // hook every call twice and draw each effect twice, so this one stays off. Checked here, after the device,
         // which takes a few hundred ms: VanillaFixes has loaded every DLL in dlls.txt by then.
@@ -3770,10 +3782,6 @@ namespace
         {
             Log("comfyfog.dll is loaded too: it is this mod under its old name. comfyatmos.dll stays off this run. Take "
                 "the line comfyfog.dll out of dlls.txt, delete comfyfog.dll and dlls.txt.cache.");
-            probe->lpVtbl->Release(probe);
-            d3d->lpVtbl->Release(d3d);
-            if (wnd) DestroyWindow(wnd);
-            UnregisterClassA(wc.lpszClassName, wc.hInstance);
             return false;
         }
 
@@ -3781,12 +3789,6 @@ namespace
         auto* v = const_cast<IDirect3DDevice9Vtbl*>(probe->lpVtbl);
         auto* factory = const_cast<IDirect3D9Vtbl*>(d3d->lpVtbl);
         PatchBufferVtables(probe);
-
-        probe->lpVtbl->Release(probe);
-        d3d->lpVtbl->Release(d3d);
-        if (wnd)
-            DestroyWindow(wnd);
-        UnregisterClassA(wc.lpszClassName, wc.hInstance);
 
         WaitForComfygrass(v);
         PatchVtable(v);
