@@ -4,7 +4,7 @@
 
 The picture no longer jumps to the dark blue of the deep while the camera is still above the water. Install the DLL and the addon together.
 
-> **How this was checked**: with the game's own code for this test, read from `WoW.exe` and run in a standalone Direct3D 9 program that loads the real DLL with DXVK 3.2.1-1-gplasync on an RTX 4080. It has not been confirmed inside WoW yet. The names of 0.25.3 are confirmed in game.
+> **How this was checked**: with the game's own code for this test, read from `WoW.exe` and run in a standalone Direct3D 9 program that loads the real DLL with DXVK 3.2.1-1-gplasync on an RTX 4080. It is also confirmed in game, as are the names of 0.25.3.
 
 ## The camera at the water's surface
 
