@@ -1227,6 +1227,7 @@ namespace
         CloudsReset();
         ForgetMistTextures();
         BeaconReset();
+        HeadlightReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainRelease();

@@ -185,6 +185,7 @@ namespace
                 CLOUD_FLOAT_CONTROLS(CLOUD_ENUM)
 #undef CLOUD_ENUM
                 kHeadlights, kHeadStrength, kHeadAir, kHeadLength, kHeadAngle,
+                kWaterObjects,
                 kKnobs };
 
     const char* const kNames[kKnobs] = {
@@ -433,6 +434,8 @@ namespace
         "comfyHeadlightAir",
         "comfyHeadlightLength",
         "comfyHeadlightAngle",
+        // Water Reflections (2026-11-22): [water] objects as a percentage.
+        "comfyWaterObjects",
     };
 
     // The Debug View slider: one number for every effect's debug view, so a view is one move in the
@@ -754,6 +757,7 @@ namespace
         case kHeadAir:        snprintf(out, cap, "%.0f", s.headlight.air * 100.0f); break;        // percent
         case kHeadLength:     snprintf(out, cap, "%.0f", s.headlight.length); break;              // yards
         case kHeadAngle:      snprintf(out, cap, "%.0f", s.headlight.angle); break;               // degrees
+        case kWaterObjects:   snprintf(out, cap, "%.0f", s.water.objects * 100.0f); break;        // percent
         case kColour:         snprintf(out, cap, "%d", s.colour.enabled ? 1 : 0); break;
         case kFog:            snprintf(out, cap, "%d", s.fog.enabled ? 1 : 0); break;
         // Ten-thousandths a yard (40 is 0.004), yards, and percentages.
@@ -1036,6 +1040,7 @@ namespace
         if (c[kHeadAir].seen)         s.headlight.air = Clamp(c[kHeadAir].value * 0.01f, 0.0f, 3.0f);
         if (c[kHeadLength].seen)      s.headlight.length = Clamp(c[kHeadLength].value, 5.0f, 200.0f);
         if (c[kHeadAngle].seen)       s.headlight.angle = Clamp(c[kHeadAngle].value, 3.0f, 45.0f);
+        if (c[kWaterObjects].seen)    s.water.objects = Clamp(c[kWaterObjects].value * 0.01f, 0.0f, 1.0f);
         if (c[kColour].seen)         s.colour.enabled = c[kColour].value != 0.0f;
         if (c[kFog].seen)            s.fog.enabled    = c[kFog].value != 0.0f;
         if (c[kFogDensity].seen)     s.fog.density    = Clamp(c[kFogDensity].value * 0.0001f, 0.0f, 0.1f);
