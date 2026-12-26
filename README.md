@@ -6,7 +6,7 @@ ComfyAtmosphere adds volumetric light, fog, sun rays, real-time shadows, ambient
 This branch targets OctoWoW build 5875 with VanillaFixes and Direct3D 9 through DXVK. It includes [Ildourol's changes through 24 December](https://github.com/Ildourol/comfyatmosphere/commits/dev), local NVIDIA MSAA and renderer changes alongside upstream [Darker Nights](https://github.com/aloofbit/comfyatmosphere/commit/40f4ece8082ac1adb01e07822f47da219e9bc65e) and [indoor shadow and preset fixes](https://github.com/aloofbit/comfyatmosphere/commit/5ef054800b640e62b7f5748233826cbd42b660a9). Upstream release downloads may differ from this build.
 
 > **Live graphics changes**  
-> 0.23 fixes the crash that could close WoW when a setting restarted graphics during play, such as MSAA. The fix passed a standalone test with the real DLL, DXVK and RivaTuner's overlay. It is not yet confirmed in game.
+> 0.23 fixes the crash that could close WoW when a setting restarted graphics during play, such as MSAA. The fix passed a standalone test with the real DLL, DXVK and RivaTuner's overlay.
 
 [0.26 release notes](RELEASE.md)
 
@@ -29,7 +29,7 @@ To disable effects temporarily, clear **Atmosphere Effects**. To unload the DLL 
 | Client | OctoWoW, WoW 1.12.1 build 5875, Win32 |
 | Graphics setup | DXVK 3.2.1-1-gplasync, GeForce RTX 4080, native NVIDIA vendor ID |
 | MSAA enabled at startup | Effects confirmed in game. Standalone DXVK shader readback also matched drawn depth at 2×, 4× and 8×. |
-| Changing sample count while playing | Crash found and fixed in 0.23. Tested outside the game between 1×, 2×, 4× and 8×. Not yet confirmed in game. |
+| Changing sample count while playing | Crash found and fixed in 0.23. Tested outside the game between 1×, 2×, 4× and 8×.|
 | Other GPUs and DXVK builds | Support depends on their depth formats and resolve capabilities. |
 
 Leave `[depth] enabled = 1` and `dxvkResolve = 1` for NVIDIA MSAA. Remove `d3d9.customVendorId = 1002` if you added it for this mod. No vendor override or custom DXVK build is required on the setup above.
