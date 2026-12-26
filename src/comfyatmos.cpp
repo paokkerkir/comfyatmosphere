@@ -32,6 +32,7 @@
 #include "config.h"
 #include "zones.h"
 #include "foliage.h"
+#include "land.h"
 #include "cvars.h"
 #include "report.h"
 #include "depth.h"
@@ -808,7 +809,7 @@ namespace
         }
         BenchSectionBegin(dev, kBenchMask);
         BodyMarkWorldEnded(dev);               // the body mask, from the stencil, before anything is rebound
-        DepthWorldEnded(dev, VolumeActive() || SpellsRenderable());   // a multisampled depth buffer is resolved only for the pass
+        DepthWorldEnded(dev, VolumeActive() || SpellsRenderable() || LandActive());   // a multisampled depth buffer is resolved only for the pass
         BenchSectionEnd(dev, kBenchMask, true);
         if (VolumeLightActive())     // the map costs more than the light does; it is only for the light
         {
@@ -819,7 +820,7 @@ namespace
         }
         else
         {
-            if (VolumeActive() || SpellsRenderable())      // the fog or spells alone: the world camera, and no map
+            if (VolumeActive() || SpellsRenderable() || LandActive())      // the fog or spells alone: the world camera, and no map
             {
                 ShadowVotesEnded();
                 g_volumePending = true;
@@ -892,6 +893,8 @@ namespace
             const bool shadowDebug = shaded && g_cfg.sunShadows.debug != 0;
             BenchSectionEnd(dev, kBenchSunShadows, shaded);
             BenchSectionBegin(dev, kBenchVolume);
+            if (!shadowDebug)
+                LandDraw(dev);   // the shade, the wet and the haze, under the fog
             const bool drawn = !shadowDebug && VolumeDraw(dev);
             BenchSectionEnd(dev, kBenchVolume, drawn);
             // The fog around lamps, which reads the same depth and camera, and draws at night too.
@@ -1231,6 +1234,7 @@ namespace
         BeaconReset();
         HeadlightReset();
         FoliageReset();
+        LandReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainRelease();
@@ -1439,6 +1443,7 @@ namespace
         BeaconReset();
         HeadlightReset();
         FoliageReset();
+        LandReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainDetach();
@@ -1705,6 +1710,7 @@ namespace
             BeaconProbe();
             HeadlightProbe();
             FoliageProbe();
+            LandProbe();
             GrassProbe();
             LightsProbe();
             WeatherProbe();

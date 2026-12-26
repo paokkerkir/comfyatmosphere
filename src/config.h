@@ -941,6 +941,22 @@ struct FoliageSettings
     float fill    = 0.5f;     // 0..1: how much of the gaps (Leaf Fill)
 };
 
+// The land under the weather (land.cpp).
+struct LandSettings
+{
+    bool  shade         = true;    // the clouds' shade moves over the land (Cloud Shadows)
+    float shadeStrength = 0.35f;   // 0..0.8 (Cloud Shadow Strength)
+    bool  haze          = true;    // what is far fades into the horizon (Far Haze)
+    float hazeStrength  = 0.55f;   // 0..1 (Far Haze Strength)
+    float hazeDistance  = 900.0f;  // yards over which it comes, INI only
+    bool  wet           = true;    // rain wets the ground (Wet Ground)
+    float wetStrength   = 1.0f;    // 0..1.5 (Wetness)
+    float puddles       = 0.6f;    // 0..1 (Puddles)
+    float wetLights     = 1.0f;    // 0..3: the lamps' shine in it (Wet Reflections)
+    float testWet       = 0.0f;    // 0..1: wet without rain, to try it; INI and /atmos tune only
+    int   debug         = 0;       // 1: what it adds, over black
+};
+
 // The controls of 0.27 in one place: config.cpp reads them, cvars.cpp gives them their sliders and tune.cpp their names.
 // A switch: key (comfy<key>), field, section, INI key, name. A percentage: the same, and its range.
 #define NATURE_SWITCHES(X) \
@@ -948,18 +964,27 @@ struct FoliageSettings
     X(ClimateCoast,   climate.coast,        "climate", "coast",   "Land and Sea Wind") \
     X(ZoneGrade,      zones.grade,          "zones",   "grade",   "Zone Colors") \
     X(Trees,          foliage.enabled,      "foliage", "enabled", "Swaying Trees") \
-    X(Leaves,         foliage.leaves,       "foliage", "leaves",  "Leafier Trees")
+    X(Leaves,         foliage.leaves,       "foliage", "leaves",  "Leafier Trees") \
+    X(CloudShade,     land.shade,           "land",    "cloudShade", "Cloud Shadows") \
+    X(FarHaze,        land.haze,            "land",    "haze",    "Far Haze") \
+    X(WetGround,      land.wet,             "land",    "wet",     "Wet Ground")
 #define NATURE_PERCENTS(X) \
     X(ClimateStrength, climate.strength,    "climate", "strength",      "Climate Strength",     0.0f, 2.0f) \
     X(ZoneGradeStrength, zones.gradeStrength, "zones", "gradeStrength", "Zone Colors Strength", 0.0f, 1.5f) \
     X(TreeSway,       foliage.sway,         "foliage", "sway",          "Tree Sway",            0.0f, 3.0f) \
-    X(LeafFill,       foliage.fill,         "foliage", "fill",          "Leaf Fill",            0.0f, 1.0f)
+    X(LeafFill,       foliage.fill,         "foliage", "fill",          "Leaf Fill",            0.0f, 1.0f) \
+    X(CloudShadeStrength, land.shadeStrength, "land",  "cloudShadeStrength", "Cloud Shadow Strength", 0.0f, 0.8f) \
+    X(FarHazeStrength, land.hazeStrength,   "land",    "hazeStrength",  "Far Haze Strength",    0.0f, 1.0f) \
+    X(Wetness,        land.wetStrength,     "land",    "wetStrength",   "Wetness",              0.0f, 1.5f) \
+    X(Puddles,        land.puddles,         "land",    "puddles",       "Puddles",              0.0f, 1.0f) \
+    X(WetLights,      land.wetLights,       "land",    "reflections",   "Wet Reflections",      0.0f, 3.0f)
 
 struct Settings
 {
     ZoneSettings zones;
     ClimateSettings climate;
     FoliageSettings foliage;
+    LandSettings land;
     WindSettings wind;
     SkySettings  sky;
     CloudSettings clouds;

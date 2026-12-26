@@ -30,6 +30,7 @@
 #include "client.h"
 #include "cloudshapes.h"
 #include "clouds.h"
+#include "cloudvolume.h"
 #include "weather.h"
 #include "common.h"
 #include "config.h"
@@ -1119,7 +1120,7 @@ float4 main(I i) : COLOR
         const float windSpeed = cl.style == 1 ? cl.sky2ShapeWindSpeed : cl.windSpeed;
         const float wind[2] = { cosf(wr) * windSpeed, sinf(wr) * windSpeed };
         double drift[2] = {};
-        if (cl.style == 0)
+        if (cl.style != 1)
             WindCloudDrift(drift);   // what the shared wind has added (zones.cpp)
         const double now = UtcSeconds();
         const double shapeClock = cl.style == 1 && g_sky2ShapeClock > 0.0
@@ -1207,7 +1208,24 @@ float4 main(I i) : COLOR
         const float quadZ = atSky ? 0.0f : cl.quadDepth;
         bool any = false;
 
-        if (cl.style == 0)
+        CloudCoverNow cover;
+        if (cl.style == 2 && layerCover > 0.0f && CloudsCoverNow(dev, cam, cover))
+        {
+            CloudVolumeLook look = {};
+            memcpy(look.sun, sun, sizeof(look.sun));
+            memcpy(look.lit, classicLit, sizeof(look.lit));
+            memcpy(look.shade, classicShade, sizeof(look.shade));
+            memcpy(look.fog, fog, sizeof(look.fog));
+            look.opacity = cover.opacity + (1.0f - cover.opacity) * 0.6f;   // a body of cloud is denser than a layer
+            look.horizon = cl.horizon;
+            look.haze = cl.haze;
+            look.rain = g_overcast;
+            look.thickness = cover.height * 0.27f;
+            any = CloudVolumeDraw(dev, g_vs, inv, cover, look, w, h, quadZ);
+        }
+        if (cl.style == 2)
+            ;
+        else if (cl.style == 0)
         {
             if (drawClassic && g_noise)
             {
@@ -1310,7 +1328,7 @@ bool CloudsDraw(IDirect3DDevice9* dev, bool atSky)
         Log("clouds: resources unavailable: no clouds until the next device reset");
         return false;
     }
-    if (cl.style == 0 && !g_noise && !MakeNoise(dev))
+    if (cl.style != 1 && !g_noise && !MakeNoise(dev))
     {
         if (logThis)
             Log("clouds: skipped: the noise is still being made");
@@ -1460,12 +1478,14 @@ void CloudsFrameEnd()
 void CloudsLeaveWorld()
 {
     g_skyValid = g_skyVValid = g_cloudColorValid = false;
+    CloudVolumeForget();
     g_lastFrameAt = -1.0;
     g_zoneTintInit = false;
 }
 
 void CloudsReset()
 {
+    CloudVolumeReset();
     SafeRelease(g_sb);
     SafeRelease(g_vs);
     SafeRelease(g_ps);
@@ -1478,6 +1498,40 @@ void CloudsReset()
     g_failed       = false;
     g_sampleFailed = false;
     g_skyValid     = false;
+}
+
+bool CloudsCoverNow(IDirect3DDevice9* dev, const float cam[3], CloudCoverNow& out)
+{
+    if (!g_noise && !MakeNoise(dev))
+        return false;
+    const CloudSettings& cl = g_cfg.clouds;
+    const float wr = cl.windDeg * 0.0174532925f;
+    const float speed = cl.style == 1 ? cl.sky2ShapeWindSpeed : cl.windSpeed;
+    double drift[2] = {};
+    if (cl.style != 1)
+        WindCloudDrift(drift);
+    const double clock = cl.style == 1 && g_sky2ShapeClock > 0.0 ? g_sky2ShapeClock : UtcSeconds() + g_style0Offset;
+    const float big = cl.scale * (1.0f + cl.layerSoftness);
+    const float size[3] = { big, big * 0.43f, cl.scale * 3.7f }, base[3] = { 1.0f, 1.25f, 0.7f };
+    const double go[2] = { cosf(wr) * speed * clock + drift[0], sinf(wr) * speed * clock + drift[1] };
+    for (int l = 0; l < 3; ++l)
+    {
+        const double k = 1.0f + (base[l] - 1.0f) * cl.reshape;
+        out.layer[l][0] = static_cast<float>(Frac((cam[0] - go[0] * k) / size[l]));
+        out.layer[l][1] = static_cast<float>(Frac((cam[1] - go[1] * k) / size[l]));
+        out.layer[l][2] = 1.0f / size[l];
+        out.layer[l][3] = 0.0f;
+    }
+    out.at[0] = cam[0] - go[0];
+    out.at[1] = cam[1] - go[1];
+    out.noise = g_noise;
+    out.height = cl.layerHeight;
+    const float clear = std::clamp(ZoneCloudCover(cl.style == 1 ? cl.layer1.coverage : cl.cover), 0.0f, 1.0f);
+    const float over = cl.style == 1 ? g_rainBlend : g_overcast;
+    out.cover = clear + (1.5f - clear) * over;
+    out.edge = (0.02f + cl.softness * 0.25f) * (1.0f + ZoneCloudSoftness(cl.layerSoftness) * 3.0f);
+    out.opacity = g_cfg.sky.clouds ? std::clamp(ZoneCloudOpacity(cl.style == 1 ? cl.layer1.opacity : cl.opacity), 0.0f, 1.0f) : 0.0f;
+    return true;
 }
 
 void CloudsStatusText(char* out, size_t capacity)
@@ -1553,6 +1607,7 @@ void CloudsShaderList()
     static const char* const kShapedDefs[] = { "WITH_SHAPES", "1", nullptr, nullptr };
     ShaderPrecompile("clouds_vs", kVsHlsl, "vs_3_0");
     ShaderPrecompile("clouds_ps", kPsHlsl, "ps_3_0");
+    CloudVolumeShaderList();
     ShaderPrecompile("clouds_wow_ps", kWowPsHlsl, "ps_3_0");
     ShaderPrecompile("clouds_wow_shaped_ps", kWowPsHlsl, "ps_3_0", kShapedDefs);
 }

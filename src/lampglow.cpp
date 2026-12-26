@@ -531,6 +531,18 @@ namespace
     }
 }
 
+static LampLight g_lights[kLampsMax];
+static int       g_lightCount = 0;
+static float     g_lightCam[3] = {};
+static double    g_lightAt = -10.0;
+
+int LampGlowLights(const LampLight*& lights, float cam[3])
+{
+    lights = g_lights;
+    memcpy(cam, g_lightCam, sizeof(g_lightCam));
+    return Now() - g_lightAt < 0.25 ? g_lightCount : 0;
+}
+
 bool LampGlowDraw(IDirect3DDevice9* dev)
 {
     const bool logThis = g_logNext;
@@ -586,6 +598,10 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
     const int staticFound = found;
     if (SpellLightActive() && found < maxGather)
         found += SpellsGather(cam, camVP, lights + found, maxGather - found, lights, staticFound);
+    memcpy(g_lights, lights, sizeof(LampLight) * found);   // for the wet ground (land.cpp)
+    memcpy(g_lightCam, cam, sizeof(g_lightCam));
+    g_lightCount = found;
+    g_lightAt = Now();
     // The night's darkness, drawn in the pass that lights surfaces. Not in a debug view: those show one part
     // alone, over black. Keep gated on allowLampsOrNight so enabling Spell Effects alone with Volume off
     // does not unexpectedly turn on Night Darkness.

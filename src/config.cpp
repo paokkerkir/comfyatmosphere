@@ -434,7 +434,7 @@ void LoadSettings(const wchar_t* ini)
 
     cl.style        = GetI(kClouds, L"style", cl.style, ini);
     if (cl.style < 0) cl.style = 0;
-    if (cl.style > 1) cl.style = 1;
+    if (cl.style > 2) cl.style = 2;
     cl.dome         = Clamp(GetF(kClouds, L"dome", cl.dome, ini), 0.0f, 2.0f);
     cl.celShading   = GetB(kClouds, L"celShading", cl.celShading, ini);
     cl.bandSoftness = Clamp(GetF(kClouds, L"bandSoftness", cl.bandSoftness, ini), 0.005f, 0.5f);
@@ -536,6 +536,9 @@ void LoadSettings(const wchar_t* ini)
 #define NATURE_LOAD(key, field, sec, name, label, lo, hi) s.field = Clamp(GetF(L##sec, L##name, s.field, ini), lo, hi);
     NATURE_PERCENTS(NATURE_LOAD)
 #undef NATURE_LOAD
+    s.land.hazeDistance = Clamp(GetF(L"land", L"hazeDistance", s.land.hazeDistance, ini), 100.0f, 5000.0f);
+    s.land.testWet      = Clamp(GetF(L"land", L"testWet", s.land.testWet, ini), 0.0f, 1.0f);
+    s.land.debug        = GetB(L"land", L"debug", s.land.debug != 0, ini) ? 1 : 0;
     s.wind.enabled  = GetB(L"wind", L"enabled", s.wind.enabled, ini);
     s.wind.strength = Clamp(GetF(L"wind", L"strength", s.wind.strength, ini), 0.0f, 2.0f);
     s.wind.gusts    = Clamp(GetF(L"wind", L"gusts", s.wind.gusts, ini), 0.0f, 1.0f);

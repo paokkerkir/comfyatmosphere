@@ -20,6 +20,7 @@ void ShaderPrecompile(const char* name, const char* src, const char* profile, co
 void AaShaderList();
 void BeaconShaderList();
 void HeadlightShaderList();
+void LandShaderList();
 void BodyMaskShaderList();
 void CoverShaderList();
 void GradeShaderList();

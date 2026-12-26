@@ -68,6 +68,8 @@ const char* ShadowChanges(unsigned& changed);   // refreshed entries whose input
 const char* ShadowInherited();   // the geometry states the client left at this frame's replay
 void ShadowLastReplay(int& outcome, unsigned& drawn, unsigned& entries, unsigned counts[5], const char*& newInfo);
 bool ShadowWorldCamera(D3DMATRIX& view, D3DMATRIX& proj);
+// The far scenery's camera and depth range (the mountains past the view distance), as drawn this frame; false: none.
+bool ShadowFarCamera(D3DMATRIX& view, D3DMATRIX& proj, float& minZ, float& maxZ);
 float ShadowMapDepth();   // yards the shadow map runs toward the sun and away from it: its z range is twice this               // the camera the world's depth was drawn with
 void ShadowWorldDepthRange(float& minZ, float& maxZ);                   // ...and the viewport depth range it used
 void ShadowReset();                                                     // before Reset

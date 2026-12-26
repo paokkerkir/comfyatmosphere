@@ -55,9 +55,11 @@ add_library(comfyatmos SHARED
     src/climate.cpp
     src/foliage.cpp
     src/leafart.cpp
+    src/land.cpp
     src/clouds.cpp
     src/zones.cpp
     src/cloudshapes.cpp
+    src/cloudvolume.cpp
     src/weather.cpp
     src/eyewater.cpp
     src/textprotection.cpp

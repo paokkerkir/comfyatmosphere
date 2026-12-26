@@ -1155,7 +1155,7 @@ namespace
         if (c[kAaMode].seen)              s.aa.mode = static_cast<int>(Clamp(c[kAaMode].value, 0.0f, 2.0f) + 0.5f);
         if (c[kAaQuality].seen)           s.aa.quality = static_cast<int>(Clamp(c[kAaQuality].value, 1.0f, 3.0f) + 0.5f);
         if (c[kAaSharpen].seen)           s.aa.sharpen = Clamp(c[kAaSharpen].value * 0.01f, 0.0f, 1.0f);
-        if (c[kCloudStyle].seen)          s.clouds.style = static_cast<int>(Clamp(c[kCloudStyle].value, 0.0f, 1.0f) + 0.5f);
+        if (c[kCloudStyle].seen)          s.clouds.style = static_cast<int>(Clamp(c[kCloudStyle].value, 0.0f, 2.0f) + 0.5f);
         if (c[kCloudDome].seen)
         {
             s.clouds.dome = Clamp(c[kCloudDome].value * 0.01f, 0.0f, 2.0f);

@@ -1,0 +1,618 @@
+// land (2026-12-27): three things the weather does to the land, in one draw over the screen.
+//
+//   - The clouds' shade: each point looks up along the sun's rays to the clouds' height and reads their cover there, from
+//     the same noise, sizes and wind as the clouds in the sky. Gone at night, indoors, and under a closed sky, which
+//     has no edges of shade.
+//   - The far haze: what is far fades into the horizon's colour, more so low down, so a row of hills stands paler than
+//     the one before it. The mountains past the view distance are in it too: they are drawn with a camera of their own.
+//     The colour's turn with the distance and its lobe toward the sun follow the modern fog of the Benilla forks.
+//   - Wet ground: after rain, faces that look up are darker, hollows hold puddles, and the lamps and the sky shine in
+//     both. How wet is ClimateWetness. A roof keeps the rain off (a small grid of the roofs round the camera). The
+//     numbers for the darkening and the puddles are WarcraftXL's by iThorgrim, by way of the Benilla forks.
+//
+// The result is dst * a + rgb: no copy of the screen is needed. The wet part is a shader of its own, used only while
+// something is wet.
+#define CINTERFACE
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <d3d9.h>
+
+#include "land.h"
+#include "bodymask.h"
+#include "client.h"
+#include "climate.h"
+#include "clouds.h"
+#include "common.h"
+#include "config.h"
+#include "depth.h"
+#include "lampglow.h"
+#include "lamps.h"
+#include "mapterrain.h"
+#include "shadercache.h"
+#include "shadow.h"
+#include "sun.h"
+#include "sunshadows.h"
+#include "water.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+namespace
+{
+    constexpr int kLights = 8;
+    constexpr int kRoof = 64;            // cells a side
+    constexpr float kRoofCell = 2.0f;    // yards
+
+    const char* kVsHlsl = R"HLSL(
+float4 gHalf : register(c0);
+struct O { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+O main(float3 pos : POSITION, float2 uv : TEXCOORD0)
+{
+    O o;
+    o.pos = float4(pos.xy + gHalf.xy, 0.0, 1.0);
+    o.uv  = uv;
+    return o;
+}
+)HLSL";
+
+    const char* kPsHlsl = R"HLSL(
+sampler2D sDepth : register(s0);    // the scene's depth
+sampler2D sNoise : register(s1);    // the clouds' noise: r, g billows at two sizes, b puffs, a the cover
+float4 gInv[4]  : register(c0);     // clip -> camera-relative world
+float4 gFar[4]  : register(c4);     // the same for the far scenery's camera
+float4 gZ       : register(c8);     // the world's MinZ, 1 / its depth range, the far scenery's
+float4 gSun     : register(c9);     // to the sun; w the clouds' shade, 0..1
+float4 gCloud   : register(c10);    // their height over the camera, the cover, 1 / the edge's width, softness
+float4 gL0      : register(c11);    // the clouds' layers: xy offset, z 1 / size
+float4 gL1      : register(c12);
+float4 gL3      : register(c13);
+float4 gHaze    : register(c14);    // the horizon's colour; w how much, 0..1
+float4 gGlow    : register(c15);    // the colour toward the sun; w its share
+float4 gH       : register(c16);    // where the haze starts, 1 / its length, 1 / its height, its floor less the camera's height
+float4 gDbg     : register(c17);    // x debug
+#ifdef WET
+sampler2D sUnder : register(s2);    // the depth under the water
+sampler2D sBody  : register(s3);    // 1 on a player or a creature
+sampler2D sRoof  : register(s4);    // the roofs' heights, less gRoof.z
+float4 gWet     : register(c18);    // how wet, the puddles, the lights' strength, 1: there is a body mask
+float4 gPud     : register(c19);    // the puddles' noise: xy its offset, z 1 / size, w the time
+float4 gRoof    : register(c20);    // xy the camera in the grid (uv), z the reference height less the camera's, w 1 / the grid's size
+float4 gSky     : register(c21);    // the colour of the sky in it
+float4 gLPos[8] : register(c22);    // the lamps: place, 1 / reach
+float4 gLCol[8] : register(c30);
+#endif
+
+float Cover(float2 p, float lod)
+{
+    float a = tex2Dlod(sNoise, float4(p * gL0.z + gL0.xy, 0.0, lod)).r;
+    float b = tex2Dlod(sNoise, float4(p * gL1.z + gL1.xy, 0.0, lod)).g;
+    float big = tex2Dlod(sNoise, float4(p * gL3.z + gL3.xy, 0.0, 0.0)).a;
+    float f = a * 0.62 + b * 0.38;
+    return saturate((f - (1.0 - max(0.0, gCloud.y + (big - 0.5) * 0.6))) * gCloud.z);
+}
+
+float4 main(float2 uv : TEXCOORD0) : COLOR
+{
+    float raw = tex2Dlod(sDepth, float4(uv, 0, 0)).r;
+    float d   = (raw - gZ.x) * gZ.y;
+    float fd  = (raw - gZ.z) * gZ.w;
+    bool  isFar = d > 1.0;
+    float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    float4 h0 = ndc.x * gInv[0] + ndc.y * gInv[1] + saturate(d) * gInv[2] + gInv[3];
+    float4 h1 = ndc.x * gFar[0] + ndc.y * gFar[1] + saturate(fd) * gFar[2] + gFar[3];
+    float4 wp = isFar ? h1 : h0;
+    float3 P  = wp.xyz / max(wp.w, 1e-7);
+    float  len = length(P);
+    float3 dir = P / max(len, 1e-4);
+    bool   sky = raw >= 0.999998 || (isFar && (gZ.w <= 0.0 || fd >= 0.99998));
+    float  keep = 1.0;
+    float3 add  = 0.0;
+
+    // The clouds' shade.
+    float  sh = 0.0;
+    [branch] if (gSun.w > 0.001 && !sky)
+    {
+        float2 hit = P.xy + gSun.xy * (max(gCloud.x - P.z, 0.0) / max(gSun.z, 0.2));
+        float  c = Cover(hit, 1.5);
+        sh = gSun.w * c;
+        keep = 1.0 - sh;
+    }
+
+#ifdef WET
+    float3 N = cross(ddx(P), ddy(P));
+    N = normalize(N + float3(0.0, 0.0, 1e-7));
+    N = dot(N, P) > 0.0 ? -N : N;
+    float  jump = abs(ddx(len)) + abs(ddy(len));
+    [branch] if (!sky && !isFar && len < 220.0 && N.z > 0.2)
+    {
+        float up = smoothstep(0.35, 0.8, N.z);
+        // Not across an outline, where the neighbours are of two things; not on water, a body, or under a roof.
+        up *= 1.0 - smoothstep(0.35, 0.9, jump * abs(dot(N, dir)) / (0.02 * len + 0.05));
+        up *= 1.0 - smoothstep(130.0, 220.0, len);
+        float under = tex2Dlod(sUnder, float4(uv, 0, 0)).r;
+        up *= under - raw > 2e-6 ? 0.0 : 1.0;
+        up *= gWet.w > 0.5 ? 1.0 - tex2Dlod(sBody, float4(uv, 0, 0)).r : 1.0;
+        float2 ruv = gRoof.xy + P.xy * gRoof.w;
+        float  roof = tex2Dlod(sRoof, float4(ruv, 0, 0)).r + gRoof.z;
+        up *= max(abs(P.x), abs(P.y)) < 60.0 ? smoothstep(-1.5, -0.6, P.z - roof) : 1.0;
+        float wet = gWet.x * up;
+        [branch] if (wet > 0.004)
+        {
+            float2 pp = P.xy * gPud.z + gPud.xy;
+            float  n  = tex2Dlod(sNoise, float4(pp, 0, 1)).a * 0.65 + tex2Dlod(sNoise, float4(pp * 4.0, 0, 1)).r * 0.35;
+            float  level = smoothstep(0.93, 0.985, N.z);
+            float  edge = lerp(0.86, 0.60, gWet.y * wet);
+            float  pud = smoothstep(edge - 0.05, edge + 0.05, n) * level * wet * step(0.001, gWet.y);
+            keep *= (1.0 - 0.36 * wet) * (1.0 - 0.45 * pud);
+            // Nearly level water in the hollows; a rough film elsewhere.
+            float3 nn = normalize(lerp(N, float3(0.0, 0.0, 1.0), pud));
+            float3 v  = -dir;
+            float  nv = saturate(dot(nn, v));
+            float  fr = 0.03 + 0.97 * pow(1.0 - nv, 5.0);
+            float  power = lerp(60.0, 420.0, pud);
+            float  gain  = lerp(0.35, 1.6, pud) * wet * gWet.z;
+            float3 sum = 0.0;
+            [loop] for (int i = 0; i < 8; ++i)
+            {
+                float3 to = gLPos[i].xyz - P;
+                float  ld = length(to);
+                float  at = saturate(1.0 - ld * gLPos[i].w);
+                float3 h  = normalize(to / max(ld, 0.01) + v);
+                sum += gLCol[i].rgb * (at * at * pow(saturate(dot(nn, h)), power));
+            }
+            add = sum * gain * (0.25 + 2.0 * fr) + gSky.rgb * (fr * lerp(0.30, 0.85, pud) * wet);
+        }
+    }
+#endif
+
+    // The far haze.
+    [branch] if (gHaze.w > 0.001 && !sky)
+    {
+        float t = max(len - gH.x, 0.0) * gH.y;
+        float low = exp(-max(P.z - gH.w, 0.0) * gH.z);
+        float h = gHaze.w * (1.0 - exp(-t)) * lerp(0.45, 1.0, low);
+        float s = saturate((dot(dir, gSun.xyz) - 0.55) / 0.45);
+        float3 c = lerp(gHaze.rgb, gGlow.rgb, gGlow.w * s * s * s);
+        keep *= 1.0 - h;
+        add = add * (1.0 - h) + c * h;
+    }
+    add = (add >= 0.0 && add < 16.0) ? add : 0.0;
+    if (gDbg.x > 0.5)
+        return float4(add, 0.0);
+    return float4(add, saturate(keep));
+}
+)HLSL";
+
+    IDirect3DVertexShader9* g_vs = nullptr;
+    IDirect3DPixelShader9*  g_ps = nullptr;
+    IDirect3DPixelShader9*  g_psWet = nullptr;
+    IDirect3DStateBlock9*   g_sb = nullptr;
+    IDirect3DTexture9*      g_roof = nullptr;
+    bool g_tried = false, g_failed = false, g_logNext = false;
+
+    long long g_cell[kRoof * kRoof];     // which of the world's cells each texel holds
+    bool      g_cellsNew = true;
+    float     g_roofRef = 0.0f;
+    int       g_scan = 0;
+
+    template <typename T> void SafeRelease(T*& p)
+    {
+        if (p) { p->lpVtbl->Release(p); p = nullptr; }
+    }
+
+    const char* const kWetDefs[] = { "WET", "1", nullptr, nullptr };
+
+    OgBlob* Compile(const char* src, const char* name, const char* profile, const void* defs)
+    {
+        auto compile = reinterpret_cast<PFN_D3DCompile>(CompilerProc("D3DCompile"));
+        if (!compile)
+            return nullptr;
+        OgBlob* code = nullptr;
+        OgBlob* errs = nullptr;
+        const HRESULT hr = compile(src, strlen(src), name, defs, nullptr, "main", profile, 0, 0, &code, &errs);
+        if (FAILED(hr) || !code)
+        {
+            Log("land: %s failed to compile hr=0x%08X: %s", name, hr,
+                errs ? static_cast<const char*>(errs->lpVtbl->GetBufferPointer(errs)) : "(no message)");
+            if (code) code->lpVtbl->Release(code);
+            code = nullptr;
+        }
+        if (errs) errs->lpVtbl->Release(errs);
+        return code;
+    }
+
+    bool Ensure(IDirect3DDevice9* dev)
+    {
+        if (!g_tried)
+        {
+            g_tried = true;
+            if (OgBlob* c = Compile(kVsHlsl, "land_vs", "vs_3_0", nullptr))
+            {
+                dev->lpVtbl->CreateVertexShader(dev, static_cast<const DWORD*>(c->lpVtbl->GetBufferPointer(c)), &g_vs);
+                c->lpVtbl->Release(c);
+            }
+            for (int w = 0; w < 2; ++w)
+                if (OgBlob* c = Compile(kPsHlsl, w ? "land_wet_ps" : "land_ps", "ps_3_0", w ? kWetDefs : nullptr))
+                {
+                    dev->lpVtbl->CreatePixelShader(dev, static_cast<const DWORD*>(c->lpVtbl->GetBufferPointer(c)), w ? &g_psWet : &g_ps);
+                    c->lpVtbl->Release(c);
+                }
+            if (g_vs && g_ps && g_psWet)
+                Log("land: shaders compiled");
+        }
+        if (!g_vs || !g_ps || !g_psWet)
+            return false;
+        return g_sb || (SUCCEEDED(dev->lpVtbl->CreateStateBlock(dev, D3DSBT_ALL, &g_sb)) && g_sb);
+    }
+
+    void Mul(const D3DMATRIX& a, const D3DMATRIX& b, D3DMATRIX& out)
+    {
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j)
+                out.m[i][j] = a.m[i][0] * b.m[0][j] + a.m[i][1] * b.m[1][j] + a.m[i][2] * b.m[2][j] + a.m[i][3] * b.m[3][j];
+    }
+
+    bool Invert(const D3DMATRIX& src, D3DMATRIX& out)
+    {
+        double a[4][8];
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 8; ++j)
+                a[i][j] = j < 4 ? src.m[i][j] : (j - 4 == i ? 1.0 : 0.0);
+        for (int c = 0; c < 4; ++c)
+        {
+            int p = c;
+            for (int r = c + 1; r < 4; ++r)
+                if (fabs(a[r][c]) > fabs(a[p][c])) p = r;
+            if (fabs(a[p][c]) < 1e-12)
+                return false;
+            if (p != c)
+                for (int j = 0; j < 8; ++j) std::swap(a[c][j], a[p][j]);
+            const double inv = 1.0 / a[c][c];
+            for (int j = 0; j < 8; ++j) a[c][j] *= inv;
+            for (int r = 0; r < 4; ++r)
+                if (r != c && a[r][c] != 0.0)
+                {
+                    const double f = a[r][c];
+                    for (int j = 0; j < 8; ++j) a[r][j] -= f * a[c][j];
+                }
+        }
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j)
+                out.m[i][j] = static_cast<float>(a[i][j + 4]);
+        return true;
+    }
+
+    // The roofs round the camera, 48 cells a frame at most: a cell of the texture stands for the world's cells 128 yards
+    // apart, and one that holds another place's roof is read again.
+    bool Roofs(IDirect3DDevice9* dev, const float cam[3])
+    {
+        auto* d = dev->lpVtbl;
+        if (!g_roof)
+        {
+            if (FAILED(d->CreateTexture(dev, kRoof, kRoof, 1, 0, D3DFMT_R32F, D3DPOOL_MANAGED, &g_roof, nullptr)))
+                return false;
+            g_cellsNew = true;
+        }
+        if (g_cellsNew || fabsf(cam[2] - g_roofRef) > 2000.0f)
+        {
+            D3DLOCKED_RECT r;
+            if (FAILED(g_roof->lpVtbl->LockRect(g_roof, 0, &r, nullptr, 0)))
+                return false;
+            for (int y = 0; y < kRoof; ++y)
+                std::fill_n(reinterpret_cast<float*>(static_cast<char*>(r.pBits) + y * r.Pitch), kRoof, -1e4f);
+            g_roof->lpVtbl->UnlockRect(g_roof, 0);
+            std::fill_n(g_cell, kRoof * kRoof, -1LL);
+            g_cellsNew = false;
+            g_roofRef = floorf(cam[2]);
+        }
+        const int cx = static_cast<int>(floorf(cam[0] / kRoofCell)), cy = static_cast<int>(floorf(cam[1] / kRoofCell));
+        int done = 0;
+        for (int n = 0; n < kRoof * kRoof && done < 48; ++n)
+        {
+            const int k = g_scan;
+            g_scan = (g_scan + 1) % (kRoof * kRoof);
+            const int tx = k % kRoof, ty = k / kRoof;
+            // The world's cell nearest the camera that falls on this texel.
+            const int wx = cx + (((tx - cx) % kRoof + kRoof + kRoof / 2) % kRoof) - kRoof / 2;
+            const int wy = cy + (((ty - cy) % kRoof + kRoof + kRoof / 2) % kRoof) - kRoof / 2;
+            const long long id = (static_cast<long long>(wx) << 32) ^ static_cast<unsigned>(wy);
+            if (g_cell[k] == id)
+                continue;
+            const float x = (wx + 0.5f) * kRoofCell, y = (wy + 0.5f) * kRoofCell;
+            float roof = 0.0f, ground = 0.0f;
+            const bool has = MapFloorHeight(x, y, 1e5f, roof);
+            // A floor that lies on the ground is no roof.
+            const float v = has && !(MapGroundHeight(x, y, ground) && roof - ground < 2.5f) ? roof - g_roofRef : -1e4f;
+            const RECT one = { tx, ty, tx + 1, ty + 1 };
+            D3DLOCKED_RECT r;
+            if (SUCCEEDED(g_roof->lpVtbl->LockRect(g_roof, 0, &r, &one, 0)))
+            {
+                *static_cast<float*>(r.pBits) = v;
+                g_roof->lpVtbl->UnlockRect(g_roof, 0);
+                g_cell[k] = id;
+            }
+            ++done;
+        }
+        return true;
+    }
+
+    const D3DRENDERSTATETYPE kTouched[] = {
+        D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ALPHATESTENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND,
+        D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_CULLMODE, D3DRS_FOGENABLE, D3DRS_STENCILENABLE,
+        D3DRS_SCISSORTESTENABLE, D3DRS_COLORWRITEENABLE, D3DRS_SRGBWRITEENABLE,
+    };
+    constexpr int kTouchedCount = sizeof(kTouched) / sizeof(kTouched[0]);
+
+    float Wetness()
+    {
+        const LandSettings& s = g_cfg.land;
+        if (!s.wet)
+            return 0.0f;
+        const float w = s.testWet > 0.0f ? s.testWet : ClimateWetness();
+        return (std::min)(w * s.wetStrength, 1.0f);
+    }
+
+    double Frac(double v) { return v - floor(v); }
+}
+
+bool LandActive()
+{
+    const LandSettings& s = g_cfg.land;
+    return g_cfg.master && !g_failed &&
+           ((s.shade && s.shadeStrength > 0.0f) || (s.haze && s.hazeStrength > 0.0f) || Wetness() > 0.004f);
+}
+
+bool LandDraw(IDirect3DDevice9* dev)
+{
+    const bool logThis = g_logNext;
+    g_logNext = false;
+    if (!LandActive())
+        return false;
+    const LandSettings& s = g_cfg.land;
+    IDirect3DTexture9* depth = DepthWorldTexture();
+    float cam[3], player[3], sun[3] = { 0.4f, 0.3f, 0.86f };
+    D3DMATRIX view, proj;
+    if (!depth || !(ShadowWorldCamera(view, proj) || SunCamera(view, proj)) || !ClientCamera(cam) || !ClientPlayer(player))
+    {
+        if (logThis)
+            Log("land: skipped: %s", depth ? "no camera, or not in the world" : "no readable depth");
+        return false;
+    }
+    const bool haveSun = SunDirection(sun);
+
+    // Indoors none of it is to be seen: eased over half a second.
+    static float  inside = 0.0f;
+    static double at = 0.0;
+    const double now = Now();
+    const float step = at > 0.0 ? static_cast<float>((std::min)(now - at, 0.5) * 2.0) : 1.0f;
+    at = now;
+    const float want = MapIndoors(player) ? 1.0f : 0.0f;
+    inside += (std::min)((std::max)(want - inside, -step), step);
+    const float out = 1.0f - inside;
+
+    CloudCoverNow cover;
+    const bool clouds = CloudsCoverNow(dev, cam, cover);
+    float hour = 12.0f;
+    const float night = ClientHour(hour) ? NightWeight(hour) : 0.0f;
+    float shade = 0.0f;
+    if (s.shade && clouds && haveSun)
+        shade = s.shadeStrength * out * (1.0f - night) * (std::min)((std::max)((sun[2] - 0.06f) * 6.0f, 0.0f), 1.0f) *
+                (std::min)((std::max)(1.6f - 1.3f * cover.cover, 0.0f), 1.0f) * cover.opacity;
+    const float wet  = Wetness() * out;
+    const float haze = s.haze ? (std::min)(s.hazeStrength * out, 1.0f) : 0.0f;
+    if (shade <= 0.001f && wet <= 0.004f && haze <= 0.001f)
+        return false;
+    if (!Ensure(dev))
+    {
+        g_failed = true;
+        Log("land: could not make its shaders or state block: off until the next reset");
+        return false;
+    }
+    D3DMATRIX vp, inv, farInv = {};
+    Mul(view, proj, vp);
+    if (!Invert(vp, inv))
+        return false;
+    float minZ = 0.0f, maxZ = 1.0f, farMin = 0.0f, farMax = 0.0f;
+    ShadowWorldDepthRange(minZ, maxZ);
+    D3DMATRIX fview, fproj;
+    bool haveFar = ShadowFarCamera(fview, fproj, farMin, farMax);
+    if (haveFar)
+    {
+        Mul(fview, fproj, vp);
+        haveFar = Invert(vp, farInv);
+    }
+    const bool isWet = wet > 0.004f && Roofs(dev, cam) && clouds;
+
+    auto* d = dev->lpVtbl;
+    IDirect3DSurface9* target = nullptr;
+    d->GetRenderTarget(dev, 0, &target);
+    if (!target)
+        return false;
+    D3DSURFACE_DESC td = {};
+    target->lpVtbl->GetDesc(target, &td);
+    target->lpVtbl->Release(target);
+
+    float pc[38 * 4] = {};
+    memcpy(pc, &inv, 64);
+    memcpy(pc + 16, &farInv, 64);
+    pc[32] = minZ;
+    pc[33] = maxZ - minZ > 1e-6f ? 1.0f / (maxZ - minZ) : 1.0f;
+    pc[34] = farMin;
+    pc[35] = haveFar && farMax - farMin > 1e-6f ? 1.0f / (farMax - farMin) : 0.0f;
+    memcpy(pc + 36, sun, 12);
+    pc[39] = shade;
+    pc[40] = cover.height; pc[41] = cover.cover; pc[42] = 1.0f / (cover.edge * 1.6f);
+    memcpy(pc + 44, cover.layer[0], 16);
+    memcpy(pc + 48, cover.layer[1], 16);
+    memcpy(pc + 52, cover.layer[2], 16);
+
+    // The horizon's colour: the game's fog, which the far scenery ends in, turned toward the sky's glow.
+    float hz[3] = { 0.62f, 0.68f, 0.76f }, glow[3];
+    DWORD fogCol = 0;
+    if (WorldFogColor(fogCol))
+        for (int i = 0; i < 3; ++i)
+            hz[i] = ((fogCol >> (16 - 8 * i)) & 0xFF) / 255.0f;
+    const bool haveGlow = SkyGlowColour(glow);
+    for (int i = 0; i < 3; ++i)
+    {
+        pc[56 + i] = haveGlow ? hz[i] * 0.55f + glow[i] * 0.45f : hz[i];
+        pc[60 + i] = (std::min)(pc[56 + i] * 1.12f + (i == 0 ? 0.10f : i == 1 ? 0.06f : 0.0f), 1.0f);
+    }
+    pc[59] = haze;
+    pc[63] = haveSun ? 0.7f * (1.0f - night) : 0.0f;
+    pc[64] = 120.0f;
+    pc[65] = ClimateHaze() / (std::max)(s.hazeDistance, 100.0f);
+    pc[66] = 1.0f / 160.0f;
+    pc[67] = player[2] - cam[2] + 10.0f;
+    pc[68] = s.debug ? 1.0f : 0.0f;
+    int lit = 0;
+    if (isWet)
+    {
+        pc[72] = wet; pc[73] = s.puddles; pc[74] = s.wetLights; pc[75] = BodyMaskTexture() ? 1.0f : 0.0f;
+        constexpr double kSize = 46.0;   // yards the puddles' noise covers
+        pc[76] = static_cast<float>(Frac(cam[0] / kSize));
+        pc[77] = static_cast<float>(Frac(cam[1] / kSize));
+        pc[78] = static_cast<float>(1.0 / kSize);
+        constexpr double kSpan = kRoof * static_cast<double>(kRoofCell);
+        pc[80] = static_cast<float>(Frac(cam[0] / kSpan));
+        pc[81] = static_cast<float>(Frac(cam[1] / kSpan));
+        pc[82] = g_roofRef - cam[2];
+        pc[83] = static_cast<float>(1.0 / kSpan);
+        for (int i = 0; i < 3; ++i)
+            pc[84 + i] = pc[56 + i] * (1.0f - 0.75f * night);
+        // The lamps of the last frame's glow, the ones that give the most light here.
+        const LampLight* lights = nullptr;
+        float lcam[3];
+        const int n = LampGlowLights(lights, lcam);
+        struct Pick { int i; float k; } pick[kLights];
+        for (int i = 0; i < n; ++i)
+        {
+            const LampLight& L = lights[i];
+            const float k = (L.colour[0] + L.colour[1] + L.colour[2]) * L.reach / (L.dist + 8.0f);
+            if (L.fill || k <= 0.0f || L.dist > 160.0f)
+                continue;
+            int p = lit < kLights ? lit++ : kLights;
+            while (p > 0 && pick[p - 1].k < k)
+            {
+                if (p < kLights) pick[p] = pick[p - 1];
+                --p;
+            }
+            if (p < kLights)
+                pick[p] = { i, k };
+        }
+        for (int i = 0; i < lit; ++i)
+        {
+            const LampLight& L = lights[pick[i].i];
+            // The last one counted fades in from nothing: a lamp that comes and goes at the end of the list does not blink.
+            const float edge = lit == kLights ? (std::min)((pick[i].k / (std::max)(pick[kLights - 1].k, 1e-6f) - 1.0f) * 3.0f, 1.0f) : 1.0f;
+            for (int k = 0; k < 3; ++k)
+            {
+                pc[88 + i * 4 + k] = L.pos[k] + lcam[k] - cam[k];
+                pc[120 + i * 4 + k] = L.colour[k] * edge;
+            }
+            pc[91 + i * 4] = 1.0f / (std::max)(L.reach * 1.8f, 4.0f);
+        }
+    }
+    if (logThis)
+        Log("land: shade %.2f (cover %.2f, clouds %s), haze %.2f x %.2f, wet %.2f with %d lamps, indoors %.2f, far camera %s "
+            "(slice %.4f..%.4f)", shade, cover.cover, clouds ? "yes" : "no", haze, ClimateHaze(), wet, lit, inside,
+            haveFar ? "yes" : "no", farMin, farMax);
+
+    // --- save ---------------------------------------------------------------------------------------
+    IDirect3DSurface9* oldDS = nullptr;
+    d->GetDepthStencilSurface(dev, &oldDS);
+    g_sb->lpVtbl->Capture(g_sb);
+    DWORD saved[kTouchedCount];
+    for (int i = 0; i < kTouchedCount; ++i)
+        d->GetRenderState(dev, kTouched[i], &saved[i]);
+    IDirect3DBaseTexture9*       oldTex[5] = {};
+    IDirect3DVertexShader9*      oldVS   = nullptr;
+    IDirect3DPixelShader9*       oldPS   = nullptr;
+    IDirect3DVertexDeclaration9* oldDecl = nullptr;
+    DWORD                        oldFVF  = 0;
+    for (DWORD i = 0; i < 5; ++i)
+        d->GetTexture(dev, i, &oldTex[i]);
+    d->GetVertexShader(dev, &oldVS);
+    d->GetPixelShader(dev, &oldPS);
+    d->GetVertexDeclaration(dev, &oldDecl);
+    d->GetFVF(dev, &oldFVF);
+
+    // --- draw ---------------------------------------------------------------------------------------
+    d->SetDepthStencilSurface(dev, nullptr);   // the scene's depth is read, so it cannot be bound
+    const DWORD states[kTouchedCount] = { D3DZB_FALSE, FALSE, FALSE, TRUE, D3DBLEND_ONE, D3DBLEND_SRCALPHA, D3DBLENDOP_ADD,
+        D3DCULL_NONE, FALSE, FALSE, FALSE,
+        D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE, FALSE };
+    for (int i = 0; i < kTouchedCount; ++i)
+        d->SetRenderState(dev, kTouched[i], states[i]);
+    IDirect3DTexture9* tex[5] = { depth, cover.noise ? cover.noise : depth, WaterUnderDepth() ? WaterUnderDepth() : depth,
+                                  BodyMaskTexture() ? BodyMaskTexture() : depth, g_roof };
+    for (DWORD i = 0; i < (isWet ? 5u : 2u); ++i)
+    {
+        const bool noise = i == 1, wrap = noise || i == 4;
+        d->SetTexture(dev, i, reinterpret_cast<IDirect3DBaseTexture9*>(tex[i]));
+        d->SetSamplerState(dev, i, D3DSAMP_ADDRESSU, wrap ? D3DTADDRESS_WRAP : D3DTADDRESS_CLAMP);
+        d->SetSamplerState(dev, i, D3DSAMP_ADDRESSV, wrap ? D3DTADDRESS_WRAP : D3DTADDRESS_CLAMP);
+        d->SetSamplerState(dev, i, D3DSAMP_MINFILTER, noise ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+        d->SetSamplerState(dev, i, D3DSAMP_MAGFILTER, noise ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+        d->SetSamplerState(dev, i, D3DSAMP_MIPFILTER, noise ? D3DTEXF_LINEAR : D3DTEXF_NONE);
+        d->SetSamplerState(dev, i, D3DSAMP_MIPMAPLODBIAS, 0);
+        d->SetSamplerState(dev, i, D3DSAMP_MAXMIPLEVEL, 0);
+        d->SetSamplerState(dev, i, D3DSAMP_SRGBTEXTURE, 0);
+    }
+    d->SetVertexShader(dev, g_vs);
+    d->SetPixelShader(dev, isWet ? g_psWet : g_ps);
+    d->SetPixelShaderConstantF(dev, 0, pc, isWet ? 38 : 18);
+    const float half[4] = { -1.0f / td.Width, 1.0f / td.Height, 0.0f, 0.0f };
+    d->SetVertexShaderConstantF(dev, 0, half, 1);
+    d->SetFVF(dev, D3DFVF_XYZ | D3DFVF_TEX1);
+    struct { float x, y, z, u, v; } const q[4] = {
+        { -1.0f, 1.0f, 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 0.0f, 1.0f, 0.0f },
+        { -1.0f, -1.0f, 0.0f, 0.0f, 1.0f }, { 1.0f, -1.0f, 0.0f, 1.0f, 1.0f } };
+    d->DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof(q[0]));
+
+    // --- restore ------------------------------------------------------------------------------------
+    for (int i = 0; i < kTouchedCount; ++i)
+        d->SetRenderState(dev, kTouched[i], saved[i]);
+    for (DWORD i = 0; i < 5; ++i)
+        d->SetTexture(dev, i, oldTex[i]);
+    d->SetVertexShader(dev, oldVS);
+    d->SetPixelShader(dev, oldPS);
+    d->SetFVF(dev, oldFVF);
+    if (oldDecl)
+        d->SetVertexDeclaration(dev, oldDecl);
+    d->SetDepthStencilSurface(dev, oldDS);
+    g_sb->lpVtbl->Apply(g_sb);
+    SafeRelease(oldDS);
+    for (auto*& t : oldTex)
+        SafeRelease(t);
+    SafeRelease(oldVS);
+    SafeRelease(oldPS);
+    SafeRelease(oldDecl);
+    return true;
+}
+
+void LandReset()
+{
+    SafeRelease(g_vs);
+    SafeRelease(g_ps);
+    SafeRelease(g_psWet);
+    SafeRelease(g_sb);
+    SafeRelease(g_roof);
+    g_tried = g_failed = false;
+    g_cellsNew = true;
+}
+
+void LandProbe() { g_logNext = true; }
+
+void LandShaderList()
+{
+    ShaderPrecompile("land_vs", kVsHlsl, "vs_3_0");
+    static const char* const kWet[] = { "WET", "1", nullptr, nullptr };
+    ShaderPrecompile("land_ps", kPsHlsl, "ps_3_0");
+    ShaderPrecompile("land_wet_ps", kPsHlsl, "ps_3_0", kWet);
+}
