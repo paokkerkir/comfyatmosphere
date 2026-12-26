@@ -7,12 +7,13 @@
 // light (the file has no M2 lights; its emitters are the exhaust at the back), so its place is a setting to tune
 // ([headlight] forward, height, tilt).
 //
-// One full-screen pass, as the lighthouses' (beacon.cpp): each pixel's line of sight runs to the surface the world's
-// depth shows.
+// One pass a lamp, over the part of the screen its cone can show in (LampRect, 2026-12-26: it was one pass over the whole
+// screen for all of them). Each pixel's line of sight runs to the surface the world's depth shows, and a pixel whose line
+// misses the cone is done after a few instructions.
 //   - On the surface: the cone's weight at that point, times how squarely the surface faces the lamp (its normal from
 //     the depth's neighbours), so the ground and walls in front of the mount are lit.
-//   - In the air: the cone's weight summed in steps along the line of sight, as far as the surface, so dust and mist
-//     show the cone; brighter looking into the lamp.
+//   - In the air: the cone's weight summed in steps along the part of the line of sight inside the cone, as far as the
+//     surface, so dust and mist show the cone; brighter looking into the lamp.
 // By night only, by the game clock (NightWeight), [headlight] day of it by day.
 
 #define CINTERFACE
@@ -64,16 +65,16 @@ float4 gInv3 : register(c3);
 float4 gZ    : register(c4);        // the world viewport's MinZ, 1 / (MaxZ - MinZ), the night's weight, the target's width
 float4 gP    : register(c5);        // the cone seen in the air, the light on surfaces, its length, tan(half angle)
 float4 gCol  : register(c6);        // the light's colour, the target's height
-float4 gL[4] : register(c8);        // each lamp, camera-relative; w its strength by its distance (0 none)
-float4 gD[4] : register(c12);       // each one's way (xyz, unit)
+float4 gL    : register(c8);        // the lamp, camera-relative; w its strength by its distance
+float4 gD    : register(c9);        // its way (xyz, unit); w how many of its radii out the light still shows
 
 // The cone's weight at a point: across, a soft edge that widens with the distance; along, a fall-off and an end.
-float ConeW(float3 p, float3 l, float3 d)
+float ConeW(float3 p)
 {
-    float3 v = p - l;
-    float  t = dot(v, d);
+    float3 v = p - gL.xyz;
+    float  t = dot(v, gD.xyz);
     float  r = max(t, 0.0) * gP.w + 0.15;
-    float3 q = v - t * d;
+    float3 q = v - t * gD.xyz;
     float  x = dot(q, q) / (r * r);
     return exp(-x * 2.0) * smoothstep(0.0, 1.2, t) * (1.0 - smoothstep(0.6 * gP.z, gP.z, t)) / (1.0 + t * t * 0.02);
 }
@@ -86,44 +87,51 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     float4 wp  = ndc.x * gInv0 + ndc.y * gInv1 + d * gInv2 + gInv3;
     float3 P   = wp.xyz / max(wp.w, 1e-6);
     bool   sky = d >= 0.99998;
-    float  len = sky ? 1e6 : length(P);
-    float3 dir = P / max(length(P), 1e-4);
+    float  len = length(P);
+    float3 dir = P / max(len, 1e-4);
+    len = sky ? 1e6 : len;
     // The surface's normal from the world position's change across the pixel.
     float3 N   = normalize(cross(ddx(P), ddy(P)) + float3(0.0, 0.0, 1e-6));
-    // Interleaved gradient noise to start the steps at a different place on each pixel.
-    float  jit = frac(52.9829189 * frac(dot(uv * float2(gZ.w, gCol.w), float2(0.06711056, 0.00583715))));
-    float3 sum = 0.0;
-    [unroll] for (int i = 0; i < 4; ++i)
+    float  light = 0.0;
+    // On the surface.
+    float  onS = sky ? 0.0 : ConeW(P);
+    [branch] if (onS > 0.0005)
+        light = gP.y * 3.0 * onS * lerp(0.35, 1.0, abs(dot(N, normalize(gL.xyz - P))));
+    // In the air. The part of the line of sight inside the cone: where a s^2 + 2 b s + c is not below 0 (the cone from its
+    // own tip, a little behind the lamp), between the lamp and the light's end, before the surface.
+    float  tn  = gD.w * gP.w;
+    float3 tip = gL.xyz - gD.xyz * (0.15 / gP.w);
+    float  dd  = dot(dir, gD.xyz);
+    dd = abs(dd) < 1e-4 ? 1e-4 : dd;
+    float  od  = -dot(tip, gD.xyz);
+    float  m   = 1.0 + tn * tn;
+    float  a   = m * dd * dd - 1.0;
+    a = abs(a) < 1e-5 ? -1e-5 : a;
+    float  b   = m * dd * od + dot(tip, dir);
+    float  c   = m * od * od - dot(tip, tip);
+    float  q   = b * b - a * c;
+    float  ld  = dot(gL.xyz, gD.xyz);
+    float  e0  = ld / dd, e1 = (ld + gP.z) / dd;
+    float  s0  = max(min(e0, e1), 0.0);
+    float  s1  = min(max(e0, e1), len);
+    float  sq  = sqrt(max(q, 0.0)) / abs(a);
+    float  mid = -b / a;
+    // Below 0 the line crosses the cone: between the two roots. Over 0 it runs down the cone's way: past the far one.
+    s0 = a < 0.0 ? max(s0, mid - sq) : (q > 0.0 && dd > 0.0 ? max(s0, mid + sq) : s0);
+    s1 = a < 0.0 ? min(s1, mid + sq) : (q > 0.0 && dd < 0.0 ? min(s1, mid - sq) : s1);
+    s1 = a < 0.0 && q <= 0.0 ? -1.0 : s1;
+    [branch] if (s1 > s0)
     {
-        float4 L = gL[i];
-        [branch] if (L.w > 0.0)
-        {
-            float3 D = gD[i].xyz;
-            float  light = 0.0;
-            // On the surface.
-            [branch] if (!sky)
-            {
-                float3 toL = normalize(L.xyz - P);
-                float  face = lerp(0.35, 1.0, abs(dot(N, toL)));
-                light += gP.y * 3.0 * ConeW(P, L.xyz, D) * face;
-            }
-            // In the air: along the line of sight where it is near the lamp, as far as the surface.
-            float sc = dot(L.xyz, dir);
-            float s0 = max(sc - gP.z, 0.0);
-            float s1 = min(sc + gP.z, len);
-            [branch] if (s1 > s0)
-            {
-                float stp = (s1 - s0) / 20.0;
-                float air = 0.0;
-                [loop] for (int k = 0; k < 20; ++k)
-                    air += ConeW(dir * (s0 + (k + jit) * stp), L.xyz, D);
-                float look = saturate(dot(dir, -D));
-                light += gP.x * 0.4 * air * stp * (0.35 + 2.5 * look * look * look);
-            }
-            sum += gCol.rgb * light * L.w;
-        }
+        // Interleaved gradient noise to start the steps at a different place on each pixel.
+        float jit = frac(52.9829189 * frac(dot(uv * float2(gZ.w, gCol.w), float2(0.06711056, 0.00583715))));
+        float stp = (s1 - s0) / 12.0;
+        float air = 0.0;
+        [loop] for (int k = 0; k < 12; ++k)
+            air += ConeW(dir * (s0 + (k + jit) * stp));
+        float look = saturate(-dd);
+        light += gP.x * 0.4 * air * stp * (0.35 + 2.5 * look * look * look);
     }
-    sum *= gZ.z;
+    float3 sum = gCol.rgb * (light * gL.w * gZ.z);
     sum = (sum >= 0.0 && sum < 16.0) ? sum : 0.0;
     return float4(sum, 0.0);
 }
@@ -228,6 +236,57 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
 
     struct ClipVertex { float x, y, z, u, v; };
 
+    struct Lamp { float pos[3], dir[3], fade, d2; };
+
+    // The part of the screen a cone can show in, in clip units (left, bottom, right, top): the box round it, a square at
+    // the lamp and a larger one at the light's end, its 12 edges cut at the camera's plane. False when it shows in none.
+    bool LampRect(const D3DMATRIX& vp, const float pos[3], const float dir[3], float length, float r0, float r1, float rect[4])
+    {
+        const float flat = sqrtf(dir[0] * dir[0] + dir[1] * dir[1]);
+        const float u[3] = { flat > 1e-4f ? -dir[1] / flat : 1.0f, flat > 1e-4f ? dir[0] / flat : 0.0f, 0.0f };
+        const float v[3] = { dir[1] * u[2] - dir[2] * u[1], dir[2] * u[0] - dir[0] * u[2], dir[0] * u[1] - dir[1] * u[0] };
+        float h[8][4];
+        for (int c = 0; c < 8; ++c)
+        {
+            const bool  end = (c & 4) != 0;
+            const float r = end ? r1 : r0, a = (c & 1) ? r : -r, b = (c & 2) ? r : -r;
+            float p[3];
+            for (int k = 0; k < 3; ++k)
+                p[k] = pos[k] + (end ? dir[k] * length : 0.0f) + u[k] * a + v[k] * b;
+            for (int k = 0; k < 4; ++k)
+                h[c][k] = p[0] * vp.m[0][k] + p[1] * vp.m[1][k] + p[2] * vp.m[2][k] + vp.m[3][k];
+        }
+        rect[0] = rect[1] = 1e9f;
+        rect[2] = rect[3] = -1e9f;
+        constexpr float kNear = 0.05f;
+        for (int c = 0; c < 8; ++c)
+            for (int axis = 1; axis < 8; axis <<= 1)
+            {
+                if (c & axis)
+                    continue;
+                const float* p = h[c];
+                const float* q = h[c | axis];
+                if (p[3] < kNear && q[3] < kNear)
+                    continue;
+                for (const float* e : { p, q })
+                {
+                    float x = e[0], y = e[1], w = e[3];
+                    if (w < kNear)
+                    {
+                        const float t = (kNear - p[3]) / (q[3] - p[3]);
+                        x = p[0] + (q[0] - p[0]) * t;
+                        y = p[1] + (q[1] - p[1]) * t;
+                        w = kNear;
+                    }
+                    rect[0] = (std::min)(rect[0], x / w); rect[1] = (std::min)(rect[1], y / w);
+                    rect[2] = (std::max)(rect[2], x / w); rect[3] = (std::max)(rect[3], y / w);
+                }
+            }
+        rect[0] = (std::max)(rect[0], -1.0f); rect[1] = (std::max)(rect[1], -1.0f);
+        rect[2] = (std::min)(rect[2], 1.0f);  rect[3] = (std::min)(rect[3], 1.0f);
+        return rect[2] > rect[0] && rect[3] > rect[1];
+    }
+
     const D3DRENDERSTATETYPE kTouched[] = {
         D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ALPHATESTENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND,
         D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_CULLMODE, D3DRS_FOGENABLE, D3DRS_STENCILENABLE,
@@ -314,10 +373,15 @@ bool HeadlightDraw(IDirect3DDevice9* dev)
     if (!ClientCamera(cam))
         return false;
 
-    // The lamps: every mounted unit with a lamp on its mount, within reach, the nearest kMax.
+    // The lamps: every mounted unit with a lamp on its mount, within reach, the nearest kMax. With none about, the client's
+    // list is walked four times a second, not each frame.
+    static double nextLook = 0.0;
+    const double now = Now();
+    if (!logThis && now < nextLook && nextLook - now < 1.0)
+        return false;
+    nextLook = 0.0;
     static ClientUnit units[512];
     const int count = ClientUnitList(units, 512);
-    struct Lamp { float pos[3], dir[3], fade, d2; };
     Lamp lamps[kMax];
     int n = 0;
     for (int i = 0; i < count; ++i)
@@ -358,7 +422,10 @@ bool HeadlightDraw(IDirect3DDevice9* dev)
     if (logThis)
         Log("headlight: %d lamps of %d units, night %.2f", n, count, night);
     if (n == 0)
+    {
+        nextLook = now + 0.25;
         return false;
+    }
 
     IDirect3DTexture9* depth = DepthWorldTexture();
     D3DMATRIX view, proj;
@@ -373,6 +440,21 @@ bool HeadlightDraw(IDirect3DDevice9* dev)
     D3DMATRIX vp, inv;
     Mul(view, proj, vp);
     if (!Invert(vp, inv))
+        return false;
+    // Where each shows on the screen. The light's edge has no end of its own: as many radii out as leave it under half a
+    // step of an 8-bit colour, by how bright it is set.
+    const float tanA   = tanf(s.angle * 3.14159265f / 180.0f);
+    const float bright = night * s.strength * (3.0f * s.surface + 4.0f * s.air);
+    const float radii  = sqrtf(0.5f * logf((std::max)(510.0f * bright, 3.0f)));
+    float rect[kMax][4];
+    bool  any = false, shows[kMax] = {};
+    for (int i = 0; i < n; ++i)
+    {
+        const float rel[3] = { lamps[i].pos[0] - cam[0], lamps[i].pos[1] - cam[1], lamps[i].pos[2] - cam[2] };
+        shows[i] = LampRect(vp, rel, lamps[i].dir, s.length, radii * 0.15f, radii * (s.length * tanA + 0.15f), rect[i]);
+        any = any || shows[i];
+    }
+    if (!any)
         return false;
     auto* d = dev->lpVtbl;
     IDirect3DSurface9* target = nullptr;
@@ -425,7 +507,7 @@ bool HeadlightDraw(IDirect3DDevice9* dev)
     d->SetVertexShader(dev, g_vs);
     d->SetPixelShader(dev, g_ps);
 
-    float pc[16 * 4] = {};
+    float pc[7 * 4] = {};
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c)
             pc[r * 4 + c] = inv.m[r][c];
@@ -438,33 +520,32 @@ bool HeadlightDraw(IDirect3DDevice9* dev)
     pc[20] = s.air;
     pc[21] = s.surface;
     pc[22] = s.length;
-    pc[23] = tanf(s.angle * 3.14159265f / 180.0f);
+    pc[23] = tanA;
     pc[24] = ((s.color >> 16) & 0xFF) / 255.0f;
     pc[25] = ((s.color >> 8) & 0xFF) / 255.0f;
     pc[26] = (s.color & 0xFF) / 255.0f;
     pc[27] = static_cast<float>(td.Height);
-    for (int i = 0; i < n; ++i)
-    {
-        float* L = pc + 32 + i * 4;
-        float* D = pc + 48 + i * 4;
-        L[0] = lamps[i].pos[0] - cam[0]; L[1] = lamps[i].pos[1] - cam[1]; L[2] = lamps[i].pos[2] - cam[2];
-        L[3] = lamps[i].fade;
-        D[0] = lamps[i].dir[0]; D[1] = lamps[i].dir[1]; D[2] = lamps[i].dir[2];
-    }
-    // c0 to c6, then c8 to c15: the compiler keeps a constant of its own (def) in c7, which must not be set.
+    // c0 to c6, then c8 and c9: the compiler keeps a constant of its own (def) in c7, which must not be set.
     d->SetPixelShaderConstantF(dev, 0, pc, 7);
-    d->SetPixelShaderConstantF(dev, 8, pc + 32, 8);
-
     const float half[4] = { -1.0f / td.Width, 1.0f / td.Height, 0.0f, 0.0f };
     d->SetVertexShaderConstantF(dev, 0, half, 1);
     d->SetFVF(dev, D3DFVF_XYZ | D3DFVF_TEX1);
-    const ClipVertex q[4] = {
-        { -1.0f,  1.0f, 0.0f, 0.0f, 0.0f },
-        {  1.0f,  1.0f, 0.0f, 1.0f, 0.0f },
-        { -1.0f, -1.0f, 0.0f, 0.0f, 1.0f },
-        {  1.0f, -1.0f, 0.0f, 1.0f, 1.0f },
-    };
-    d->DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof(ClipVertex));
+    for (int i = 0; i < n; ++i)
+    {
+        if (!shows[i])
+            continue;
+        const Lamp& l = lamps[i];
+        const float lc[8] = { l.pos[0] - cam[0], l.pos[1] - cam[1], l.pos[2] - cam[2], l.fade,
+                              l.dir[0], l.dir[1], l.dir[2], radii };
+        d->SetPixelShaderConstantF(dev, 8, lc, 2);
+        const float* r = rect[i];
+        const float u0 = r[0] * 0.5f + 0.5f, u1 = r[2] * 0.5f + 0.5f, v0 = 0.5f - r[3] * 0.5f, v1 = 0.5f - r[1] * 0.5f;
+        const ClipVertex q[4] = {
+            { r[0], r[3], 0.0f, u0, v0 }, { r[2], r[3], 0.0f, u1, v0 },
+            { r[0], r[1], 0.0f, u0, v1 }, { r[2], r[1], 0.0f, u1, v1 },
+        };
+        d->DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof(ClipVertex));
+    }
 
     // --- restore ------------------------------------------------------------------------------------
     for (int i = 0; i < kTouchedCount; ++i)

@@ -4428,3 +4428,26 @@ the unit list gives the mount's display id and now the facing (`playerPosOff + 1
 as the lighthouses': on the surface the cone's weight times how squarely it faces the lamp (normal from `ddx`/`ddy` of
 the world position), in the air 20 jittered steps along the line of sight. Not yet measured in game: the facing's
 offset, the lamp's place and the strengths. The probe (F12) logs each lamp as `headlight:`.
+
+## Reflections and headlights merged, and their cost (2026-12-26)
+
+Pull requests 18 and 19 of aloofbit/comfyatmosphere, by lousymage, merged with their history. Ours stayed for the minimap
+menu and the splash cache, which were already fixed here. Measured in the host with GPU timestamps, on and off by turns
+(modes `mirror` and `lamps`), 2560 x 1410, 8x, RTX 4080.
+
+**The stripes.** The search went out in steps 1.22 times the last and took a hit only within 1.5 yards, or 0.08 of the way:
+60 yards out a step is 13 yards and the thickness 5, so most steps went past a wall and it came out in stripes. Now a hit
+is in front at one step and behind at the next, by no more than the step went deeper and a thickness. Behind by more is
+something near the camera that the line passed behind. The tower's green in the water: 6061 pixels before, 15447 after.
+
+**The cost.** The mirrored line is straight in clip space: its start and its end on the screen are worked out once, and it
+is followed in even screen steps, so a line of 80 pixels takes 6 and not 28. At most 24, and 10 looking down, where the
+line is long and shows at 0.3. Three views: 0.20, 0.22, 0.30 ms before; under 0.03, under 0.03 and 0.10 after. Skipped too
+in full fog. The view x projection is the batch's own (`WaterFlush`), as the depth's is.
+
+**The headlights.** One full-screen pass stepped 20 times along 90 yards for each of four lamps at every pixel: 0.61 ms.
+Now a rectangle a lamp (`LampRect`, the box round its cone, cut at the camera's plane), the line of sight cut to the part
+inside the cone, 12 steps there. Not measurable. The same picture in seven views, but for the grain the long steps left.
+With no lamp in reach the client's unit list is read four times a second.
+
+The host needs a model in the scene: the world's depth range is voted by its draws, and without one it is taken as 0 to 1.

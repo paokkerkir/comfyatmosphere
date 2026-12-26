@@ -22,3 +22,8 @@
 ## Why
 
 The water showed the sky and nothing else of the world: no tree, bridge, house or player stood in it.
+
+## In 0.26
+
+The search was rewritten (`NOTES.md`, 2026-12-26): even steps on the screen, 6 to 24, with a hit wherever the line goes
+from in front to behind within one step. The reflection no longer comes out in stripes, and it costs about a third.

@@ -74,6 +74,7 @@ namespace
         { "water.sunset",        "Sunset Water" },
         { "water.clarity",       "Water Clarity" },
         { "water.reflection",    "Sky Reflection" },
+        { "water.objects",       "Water Reflections" },
         { "water.refraction",    "Underwater Distortion" },
         { "water.cover",         "Underwater Cover" },
         { "water.wake",          "Wake" },

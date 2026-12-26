@@ -5,6 +5,7 @@ controls it adds. The reasoning and the measurements are in `NOTES.md`, one sect
 
 ## 2026-12-26
 
+- [0.26 release notes](2026-12-26-release-0.26.md): reflections of the shore in the water, and headlights on mechanostriders, both by lousymage.
 - [0.25.4 release notes](2026-12-26-release-0.25.4.md): no underwater light while the camera is above the water.
 - [0.25.3 release notes](2026-12-26-release-0.25.3.md): units' names keep their colours, darker under the water as in the game; new defaults.
 - [0.25.2 release notes](2026-12-26-release-0.25.2.md): the checker under water, and overhead names with MSAA and lexara112.dll.
@@ -25,14 +26,16 @@ controls it adds. The reasoning and the measurements are in `NOTES.md`, one sect
 
 - [Rendering, patch-W and MSAA](2026-12-22-rendering-and-msaa.md) covers logout, sky timing,
   volumetric lighting, water depth and the addon's Apply button.
-## 2026-11-01
 
-- [Headlights on the mechanostriders](2026-11-01-headlights.md): a mechanostrider's lamp lights the ground and the air
-  at night, with a box and four sliders on the Lamps page. The water shader builds under Wine again.
 ## 2026-11-22
 
 - [Water Reflections](2026-11-22-water-reflections.md): trees, bridges, houses and players mirrored in the water,
   from the screen, with a slider on the Water page.
+
+## 2026-11-01
+
+- [Headlights on the mechanostriders](2026-11-01-headlights.md): a mechanostrider's lamp lights the ground and the air
+  at night, with a box and four sliders on the Lamps page. The water shader builds under Wine again.
 
 ## 2026-10-09
 

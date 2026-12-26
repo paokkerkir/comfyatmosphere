@@ -327,14 +327,17 @@ bool StaysDry(float3 S, float3 pf, float gd, float2 uv)
 #endif
 
 #ifdef WATER_SSR
-// Water Reflections (2026-11-22): what stands on the screen mirrored in the water, trees, bridges, houses
-// and players, from the screen before the water (sScene) and its depth (sUnder). The reflected line of sight is
-// followed out in growing steps, each put on the screen with the world camera (gV0..gV3, the rows of view x
-// projection, as gI0..gI3 are of its inverse); where it first passes behind what the screen holds there, within a
-// thickness that grows with the distance, the step is halved back four times and that pixel's colour taken. Nothing
-// off the screen can be reflected: the weight fades at the screen's edges and with the distance, and the sky stays
-// where nothing is met. No continue and no break (Wine's compiler, vkd3d): a flag skips the work once it is met.
-float4 gV0 : register(c100);
+// Water Reflections (lousymage, 2026-11-22; the search rewritten 2026-12-26): what stands on the screen mirrored in the
+// water, from the screen before the water (sScene) and its depth (sUnder). The mirrored line of sight is a straight line
+// in clip space, so its two ends say it all: where it starts, and where it leaves the screen or gSsr.y yards are over.
+// Between them it is followed in even steps on the screen, about 14 pixels each, 6 to 24 of them (10 at
+// most looking down, where the line is long and little of it shows): a short line takes few.
+// It is met where it was in front of what the screen holds at one step and behind it at the next, by no more than the
+// step itself went deeper and a thickness: with the thickness alone the steps jumped over things, and the reflection
+// came out in stripes. Then the step is halved back four times. Nothing off the screen can be reflected: the weight fades
+// at the screen's edges and with the distance, and the sky stays where nothing is met. No continue and no break (Wine's
+// compiler, vkd3d): a flag skips the work once it is met.
+float4 gV0 : register(c100);    // the rows of view x projection
 float4 gV1 : register(c101);
 float4 gV2 : register(c102);
 float4 gV3 : register(c103);
@@ -345,46 +348,50 @@ float  SceneZ(float2 uvq)
     const float den = (r - gZ.z) * gZ.w - gZ.x;
     return r > gZ.z + 1.0 / gZ.w - 1e-5 ? 1e6 : gZ.y / (abs(den) > 1e-9 ? den : -1e-9);   // far slice, sky: never met
 }
-float4 SsrTrace(float3 p0, float3 r)
+float4 SsrTrace(float3 p0, float3 r, float cosv)
 {
-    float  t = max(0.6, 0.004 * length(p0)), tIn = 0.0;
-    float  hitT = -1.0;
-    [loop] for (int i = 0; i < 28; ++i)
+    const float4 a = p0.x * gV0 + p0.y * gV1 + p0.z * gV2 + gV3;
+    const float4 b = r.x * gV0 + r.y * gV1 + r.z * gV2;
+    // The yards to each of the screen's four edges, and to the camera's own plane.
+    const float4 f = a.w + float4(a.x, -a.x, a.y, -a.y);
+    const float4 s = min(b.w + float4(b.x, -b.x, b.y, -b.y), -1e-6);
+    const float4 x = f / -s;
+    float  tE = min(min(min(x.x, x.y), min(x.z, x.w)), gSsr.y);
+    tE = max(min(tE, (a.w - 0.2) / max(-b.w, 1e-6)), 0.0);
+    const float  wE = a.w + b.w * tE;
+    const float2 uv0 = float2(a.x, -a.y) / a.w * 0.5 + 0.5;
+    const float2 dUv = float2(a.x + b.x * tE, -a.y - b.y * tE) / wE * 0.5 + 0.5 - uv0;
+    const float  n = clamp(length(dUv / gScr.xy) / 14.0, 6.0, lerp(24.0, 10.0, saturate(cosv * 2.5)));
+    // k: how far along on the screen, 0..1. The depth's reciprocal is even in it.
+    float k = 0.0, wP = a.w, kIn = 0.0, hit = 0.0, front = 1.0;
+    [loop] for (int i = 0; i < 24; ++i)
     {
-        [branch] if (hitT < 0.0 && t < gSsr.y)
+        [branch] if (hit < 0.5 && k < 0.999)
         {
-            const float3 q = p0 + r * t;
-            const float4 c = q.x * gV0 + q.y * gV1 + q.z * gV2 + gV3;
-            const float2 uvq = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
-            const bool on = c.w > 0.2 && all(uvq > 0.0) && all(uvq < 1.0);
-            const float dz = on ? c.w - SceneZ(uvq) : -1.0;
-            [flatten] if (dz > 0.0 && dz < max(gSsr.z, 0.08 * t))
-                hitT = t;
-            else
-            {
-                tIn = t;
-                t = on ? t * 1.22 + 0.25 : gSsr.y;   // off the screen: give up
-            }
+            const float kN = min(k + 1.0 / n, 1.0);
+            const float w  = a.w * wE / lerp(wE, a.w, kN);
+            const float dz = w - SceneZ(uv0 + dUv * kN);
+            hit   = front > 0.5 && dz > 0.0 && dz < abs(w - wP) + max(gSsr.z, 0.02 * w) ? 1.0 : 0.0;
+            front = dz > 0.0 ? 0.0 : 1.0;
+            kIn   = k;
+            k     = kN;
+            wP    = w;
         }
     }
-    [branch] if (hitT < 0.0)
+    [branch] if (hit < 0.5)
         return float4(0.0, 0.0, 0.0, 0.0);
-    // Halved back between the last step in front and the first behind.
-    float lo = tIn, hi = hitT;
     [unroll] for (int j = 0; j < 4; ++j)
     {
-        const float m = 0.5 * (lo + hi);
-        const float3 q = p0 + r * m;
-        const float4 c = q.x * gV0 + q.y * gV1 + q.z * gV2 + gV3;
-        const float2 uvq = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
-        [flatten] if (c.w - SceneZ(uvq) > 0.0) hi = m; else lo = m;
+        const float m = 0.5 * (kIn + k);
+        [flatten] if (a.w * wE / lerp(wE, a.w, m) - SceneZ(uv0 + dUv * m) > 0.0) k = m; else kIn = m;
     }
-    const float3 q = p0 + r * hi;
-    const float4 c = q.x * gV0 + q.y * gV1 + q.z * gV2 + gV3;
-    const float2 uvq = float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+    const float2 uvq = uv0 + dUv * k;
+    const float  wH = a.w * wE / lerp(wE, a.w, k);
     const float2 e = min(uvq, 1.0 - uvq);
-    const float w = saturate(min(e.x, e.y) * 12.0) * (1.0 - smoothstep(0.6 * gSsr.y, gSsr.y, hi));
-    return float4(tex2Dlod(sScene, float4(uvq, 0, 0)).rgb, w);
+    // Behind it by more than its thickness at the end: the line passed behind something near, and did not meet it.
+    const float  g = saturate(min(e.x, e.y) * 12.0) * (1.0 - smoothstep(0.6 * gSsr.y, gSsr.y, k * a.w * tE / lerp(wE, a.w, k))) *
+                     (wH - SceneZ(uvq) < max(gSsr.z, 0.06 * wH) ? 1.0 : 0.0);
+    return float4(tex2Dlod(sScene, float4(uvq, 0, 0)).rgb, g);
 }
 #endif
 )HLSL"
@@ -1447,10 +1454,10 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     // Fresnel (Sky Reflection 0.15) the screen's reflection was 2% looking down and next to nothing on screen. Where the
     // line meets something it takes at least 30% at full strength, toward all of it at a glancing look, as calm water
     // shows the shore. Followed over a calmer surface, a third of the waves' tilt, so that the shapes stay whole.
-    [branch] if (gSsr.x > 0.0 && gWave.z > 0.5 && !onBody)
+    [branch] if (gSsr.x > 0.0 && gWave.z > 0.5 && !onBody && fogF < 0.98)
     {
         const float3 Rc = reflect(dir, normalize(lerp(Np, N, 0.35)));
-        const float4 ssr = SsrTrace(rel, Rc);
+        const float4 ssr = SsrTrace(rel, Rc, cosv);
         const float k = ssr.a * gSsr.x;
         sky = lerp(sky, ssr.rgb, k);
         F = lerp(F, max(F, 0.3 + 0.7 * pow(1.0 - cosv, 3.0)), k);
@@ -4543,7 +4550,7 @@ void WaterFlush(IDirect3DDevice9* dev)
         d->SetRenderState(dev, D3DRS_STENCILWRITEMASK, 0);
     }
     d->SetVertexShader(dev, g_vs);
-    d->SetPixelShader(dev, (g_cfg.water.debugSkip & 16) && g_psFlat ? g_psFlat : g_ps);
+    d->SetPixelShader(dev, SurfacePs());
     // A prior batch may have used another projection, or intervening draws
     // may have replaced our samplers. Decode depth using this batch's camera.
     const auto& first = g_pending.front();
@@ -4558,6 +4565,7 @@ void WaterFlush(IDirect3DDevice9* dev)
         g_psc[4 + i] = first.view.m[i][2];
     D3DMATRIX viewProj, inverse;
     Mul(first.view, first.proj, viewProj);
+    memcpy(g_ssrVP, &viewProj, sizeof(g_ssrVP));   // this batch's camera, for Water Reflections
     if (Invert(viewProj, inverse))
         memcpy(g_psc + 340, &inverse, sizeof(inverse));
     SetFrameState(dev);
@@ -4641,7 +4649,7 @@ void WaterFlush(IDirect3DDevice9* dev)
         d->SetRenderState(dev, D3DRS_ZENABLE, FALSE);
         d->SetPixelShader(dev, g_psDry);
         drawFlat();
-        d->SetPixelShader(dev, g_ps);
+        d->SetPixelShader(dev, SurfacePs());
         d->SetRenderState(dev, D3DRS_COLORWRITEENABLE, oldCw);
         d->SetRenderState(dev, D3DRS_STENCILPASS, pass);
         d->SetRenderState(dev, D3DRS_STENCILWRITEMASK, 0);
@@ -4795,7 +4803,7 @@ void WaterFlush(IDirect3DDevice9* dev)
             d->SetRenderState(dev, D3DRS_ZWRITEENABLE, TRUE);
             d->SetRenderState(dev, D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
             d->SetRenderState(dev, D3DRS_DEPTHBIAS, 0);
-            d->SetPixelShader(dev, (g_cfg.water.debugSkip & 16) && g_psFlat ? g_psFlat : g_ps);   // the bodies' pass left its own
+            d->SetPixelShader(dev, SurfacePs());   // the bodies' pass left its own
             for (const PendingChunk& p : g_pending)
             {
                 const float x = p.world.m[3][0], y = p.world.m[3][1];   // its corner from the camera; it reaches 33.3 yards back

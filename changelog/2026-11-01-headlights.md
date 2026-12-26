@@ -21,3 +21,7 @@ Since v0.17.1-alpha.
 - **A 1.4 GB log.** The rain splash's texture cache refused new entries once it held 256, so every draw with another
   texture read 65536 texels and logged a line, every frame. A full cache is emptied now.
 - **The minimap button's menu on the 1.12 client**, which has no `UIDropDownMenu_CreateInfo`.
+
+## In 0.26
+
+Each lamp is drawn over its own part of the screen instead of one pass over all of it (`NOTES.md`, 2026-12-26).
