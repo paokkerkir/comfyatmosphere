@@ -33,6 +33,7 @@
 #include "weather.h"
 #include "common.h"
 #include "config.h"
+#include "zones.h"
 #include "shadercache.h"
 #include "sun.h"
 #include "sunshadows.h"
@@ -916,7 +917,7 @@ float4 main(I i) : COLOR
         return h;
     }
 
-    void FindShapes(const CloudSettings& cl, const float cam[3], double now, const float wind[2], float rain,
+    void FindShapes(const CloudSettings& cl, const float cam[3], double now, const float wind[2], const double drift[2], float rain,
                     const D3DMATRIX& view, std::vector<Cloud>& out)
     {
         out.clear();
@@ -935,7 +936,8 @@ float4 main(I i) : COLOR
         else if (animals > 0 && cl.shapesOn && cl.shapes > 0.0f && rain < 1.0f)
         {
             const double cell = std::max(kShapeRange * sqrt(3.14159265 / kShapesInLayer), cl.shapeSize * 2.6);
-            const double ax = cam[0] - static_cast<double>(wind[0]) * now, ay = cam[1] - static_cast<double>(wind[1]) * now;
+            const double ax = cam[0] - static_cast<double>(wind[0]) * now - drift[0];
+            const double ay = cam[1] - static_cast<double>(wind[1]) * now - drift[1];
             const int reach = std::min(8, static_cast<int>(ceil(kShapeRange / cell)) + 1);
             const int cx = static_cast<int>(floor(ax / cell)), cy = static_cast<int>(floor(ay / cell));
             for (int dy = -reach; dy <= reach; ++dy)
@@ -1032,12 +1034,14 @@ float4 main(I i) : COLOR
                       bool withShapes, UINT w, UINT h, float quadZ)
     {
         auto* d = dev->lpVtbl;
+        const float lcCoverage = ZoneCloudCover(lc.coverage);   // the zone's profile; rain closes the sky all the same
         const float rainCovTarget = (lc.rainCoverage >= 0.0f) ? lc.rainCoverage : lc.coverage + (cl.rainCoverage - cl.layer1.coverage);
         const float rainOpaTarget = (lc.rainOpacity >= 0.0f) ? lc.rainOpacity : lc.opacity + (cl.rainOpacity - cl.layer1.opacity);
-        const float covAdd = cl.zonePresets ? g_zoneCoverageAdd : 0.0f;
-        const float covBase = lc.coverage + (rainCovTarget - lc.coverage) * g_rainBlend + covAdd;
+        const float covAdd = cl.zonePresets ? g_zoneCoverageAdd * ZoneCloudPresetShare() : 0.0f;
+        const float covBase = lcCoverage + (rainCovTarget - lcCoverage) * g_rainBlend + covAdd;
         const float cov = std::clamp(covBase, 0.0f, 1.0f);
-        float opa = lc.opacity + (rainOpaTarget - lc.opacity) * g_rainBlend;
+        const float lcOpacity = ZoneCloudOpacity(lc.opacity);
+        float opa = lcOpacity + (rainOpaTarget - lcOpacity) * g_rainBlend;
 
         const bool useDayTrans = (cl.dayTransparency < 0) ? (cl.style == 1) : (cl.dayTransparency != 0);
         if (useDayTrans)
@@ -1124,12 +1128,15 @@ float4 main(I i) : COLOR
         const float wr = cl.windDeg * 0.0174532925f;
         const float windSpeed = cl.style == 1 ? cl.sky2ShapeWindSpeed : cl.windSpeed;
         const float wind[2] = { cosf(wr) * windSpeed, sinf(wr) * windSpeed };
+        double drift[2] = {};
+        if (cl.style == 0)
+            WindCloudDrift(drift);   // what the shared wind has added (zones.cpp)
         const double now = UtcSeconds();
         const double shapeClock = cl.style == 1 && g_sky2ShapeClock > 0.0
             ? g_sky2ShapeClock : now + (cl.zonePresets ? g_style0Offset : 0.0);
 
         if (g_atlas && (cl.style == 0 || (cl.shapesOn && cl.shapes > 0.0f) || cl.testShape >= 0))
-            FindShapes(cl, cam, shapeClock, wind, rain, view, g_shapes);
+            FindShapes(cl, cam, shapeClock, wind, drift, rain, view, g_shapes);
         else
             g_shapes.clear();
 
@@ -1139,8 +1146,9 @@ float4 main(I i) : COLOR
         float wowLit[3] = {}, wowShade[3] = {};
         ComputeWowColors(cl, sun, g_rainBlend, wowLit, wowShade);
 
-        const float covAdd = cl.zonePresets ? g_zoneCoverageAdd : 0.0f;
-        const float layerCover = std::clamp(cl.cover + covAdd, 0.0f, 1.0f) + (1.5f - std::clamp(cl.cover + covAdd, 0.0f, 1.0f)) * g_overcast;
+        const float covAdd = cl.zonePresets ? g_zoneCoverageAdd * ZoneCloudPresetShare() : 0.0f;
+        const float clearCover = std::clamp(ZoneCloudCover(cl.cover) + covAdd, 0.0f, 1.0f);
+        const float layerCover = clearCover + (1.5f - clearCover) * g_overcast;
         const bool drawClassic = (layerCover > 0.0f && cl.opacity > 0.0f) || !g_shapes.empty() || cl.debug != 0 || cl.testMode;
 
         if (logThis)
@@ -1221,12 +1229,13 @@ float4 main(I i) : COLOR
                 for (int l = 0; l < 4; ++l)
                 {
                     const float speed = 1.0f + (base[l] - 1.0f) * cl.reshape;
-                    layers[l * 4 + 0] = static_cast<float>(Frac((cam[0] - wind[0] * speed * shapeClock) / size[l]));
-                    layers[l * 4 + 1] = static_cast<float>(Frac((cam[1] - wind[1] * speed * shapeClock) / size[l]));
+                    layers[l * 4 + 0] = static_cast<float>(Frac((cam[0] - wind[0] * speed * shapeClock - drift[0] * speed) / size[l]));
+                    layers[l * 4 + 1] = static_cast<float>(Frac((cam[1] - wind[1] * speed * shapeClock - drift[1] * speed) / size[l]));
                     layers[l * 4 + 2] = 1.0f / size[l];
                     layers[l * 4 + 3] = 0.0f;
                 }
-                float opa = cl.opacity + (0.95f - cl.opacity) * g_overcast;
+                const float clearOpacity = ZoneCloudOpacity(cl.opacity);
+                float opa = clearOpacity + (0.95f - clearOpacity) * g_overcast;
                 if (cl.dayTransparency > 0)
                     opa *= 1.0f - cl.dayTransparencyAmount * g_dayness * (1.0f - g_overcast);
 
@@ -1241,7 +1250,7 @@ float4 main(I i) : COLOR
                 pc[31] = static_cast<float>(cl.debug);
                 memcpy(&pc[32], layers, sizeof(layers));
                 pc[48] = fog[0]; pc[49] = fog[1]; pc[50] = fog[2]; pc[51] = 1.0f / cl.haze;
-                pc[52] = cl.horizon; pc[53] = cl.layerSoftness; pc[54] = cl.puffiness; pc[55] = cl.dome;
+                pc[52] = cl.horizon; pc[53] = ZoneCloudSoftness(cl.layerSoftness); pc[54] = ZoneCloudPuffiness(cl.puffiness); pc[55] = cl.dome;
                 FillShapeConstants(cl, &pc[56], &pc[184], g_overcast);
                 pc[188] = cl.celShading ? 1.0f : 0.0f;
                 pc[189] = cl.bandSoftness < 0.005f ? 0.005f : cl.bandSoftness;
@@ -1444,7 +1453,9 @@ void CloudsFrameEnd()
     g_zoneTintMix               = StepToward(g_zoneTintMix,             targetTintMix, cl.zoneTintMixBlendSpeed * dt);
     g_zoneWeatherBlendSpeedMult = StepToward(g_zoneWeatherBlendSpeedMult, targetWxMult, cl.zoneWeatherBlendSpeedMultBlendSpeed * dt);
 
-    const double animDt = static_cast<double>(dt) * cl.animationSpeed * (cl.zonePresets ? g_zoneSpeedMult : 1.0f);
+    float windDir[2], windNow = 1.0f;
+    WindLive(windDir, windNow);   // the shared wind's strength speeds the Stylized layers too (zones.cpp)
+    const double animDt = static_cast<double>(dt) * cl.animationSpeed * (cl.zonePresets ? g_zoneSpeedMult : 1.0f) * windNow;
     if (g_sky2ShapeClock == 0.0)
         g_sky2ShapeClock = UtcSeconds();
     g_sky2ShapeClock += animDt;

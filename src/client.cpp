@@ -545,6 +545,18 @@ bool ClientHour(float& hour)
         return true;
     }
 
+// The two ids the client keeps for the zone text (0x00494780 stores them): the place's own, by where you stand.
+bool ClientInArea(int id)
+    {
+        for (const uintptr_t at : { 0x00B4E314u, 0x00B4E318u })
+        {
+            DWORD v = 0;
+            if (SafeCopy(at + Slide(), &v, 4) && static_cast<int>(v) == id)
+                return true;
+        }
+        return false;
+    }
+
 int ClientAreaId()
     {
         const ClientSettings& b = g_cfg.client;

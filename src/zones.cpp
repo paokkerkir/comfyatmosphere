@@ -1,0 +1,328 @@
+// The place you are in (2026-12-26): water colour, clarity, waves and clouds by zone, and one wind that moves the
+// clouds, the fog, the grass, the sea and the rain. The ideas, the zone values (zonetable.inc) and the wind
+// (windsystem.h) are from friends-graphics by kasperfriend. All of it is off until switched on.
+//
+// The zone is the id the server names (ClientAreaId). A zone with no colour of its own, Turtle WoW's among them,
+// leaves the water as it was. The INI's [Zone:id] sections, which the addon's zone editor writes, go on top.
+#ifndef NOMINMAX
+#define NOMINMAX   // windsystem.h uses std::min and std::max
+#endif
+#include "zones.h"
+
+#include "client.h"
+#include "common.h"
+#include "config.h"
+#include "weather.h"
+#include "windsystem.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace
+{
+    constexpr int kNoColour = -1;
+
+    struct Row
+    {
+        int         id;
+        const char* name;
+        int         deep = kNoColour, tint = kNoColour, absorb = kNoColour;
+        float       clarity = 1.0f, waves = 1.0f, cover = 1.0f, thickness = 1.0f, detail = 1.0f, puff = 0.0f;
+    };
+    const Row kZones[] = {
+#include "zonetable.inc"
+    };
+
+    // What is on screen, on its way to the zone's values.
+    struct State
+    {
+        float colour = 0.0f;       // 0: the water as it was; 1: the zone's colour
+        float deep[3] = {}, absorb[3] = {};
+        float clarity = 1.0f, waves = 1.0f, profile = 0.0f;
+        float cover = 1.0f, thickness = 1.0f, detail = 1.0f, puff = 0.0f;
+    };
+    State  g_now;
+    bool   g_primed = false;
+    double g_last = 0.0;
+    int    g_zone = 0, g_seen = 0;
+    double g_seenAt = 0.0;
+
+    renderer::WindSystem g_wind;
+    double               g_drift[2] = {};
+
+    constexpr float kFade = 4.0f;   // seconds a border takes, to 95%
+
+    void Channels(int c, float scale, float out[3])
+    {
+        out[0] = ((c >> 16) & 0xFF) / scale;
+        out[1] = ((c >> 8) & 0xFF) / scale;
+        out[2] = (c & 0xFF) / scale;
+    }
+
+    State Target(const ZoneLook& z)
+    {
+        const ZoneSettings& s = g_cfg.zones;
+        State t;
+        if (s.water)
+        {
+            if (z.deep >= 0)
+            {
+                // The mod multiplies the whole body by the tint, 0x80 being 1.
+                float tint[3] = { 1.0f, 1.0f, 1.0f };
+                if (z.tint >= 0)
+                    Channels(z.tint, 128.0f, tint);
+                Channels(z.deep, 255.0f, t.deep);
+                for (int i = 0; i < 3; ++i)
+                    t.deep[i] = (std::min)(t.deep[i] * tint[i], 1.0f);
+                // 0.08: its clearest seas then keep the bed in view about as far as ours do.
+                Channels(z.absorb >= 0 ? z.absorb : 0xFF8C6B, 128.0f, t.absorb);
+                for (float& a : t.absorb)
+                    a *= 0.08f;
+                t.colour = 1.0f;
+            }
+            t.clarity = z.clarity;
+        }
+        if (s.waves)
+            t.waves = z.waves;
+        if (s.clouds)
+        {
+            t.cover = z.cloudCover;
+            t.thickness = z.cloudThickness;
+            t.detail = z.cloudDetail;
+            t.puff = z.cloudPuff;
+            t.profile = t.cover != 1.0f || t.thickness != 1.0f || t.detail != 1.0f || t.puff != 0.0f ? 1.0f : 0.0f;
+        }
+        return t;
+    }
+
+    void Ease(const State& t, float f)
+    {
+        const auto to = [f](float& v, float target) {
+            v += (target - v) * f;
+            if (fabsf(target - v) < 1e-4f)
+                v = target;
+        };
+        // A zone's colour fades in from the sky's, and out to it, not through another zone's.
+        if (t.colour > 0.0f)
+            for (int i = 0; i < 3; ++i)
+            {
+                const float g = g_now.colour < 0.01f ? 1.0f : f;
+                g_now.deep[i] += (t.deep[i] - g_now.deep[i]) * g;
+                g_now.absorb[i] += (t.absorb[i] - g_now.absorb[i]) * g;
+            }
+        to(g_now.colour, t.colour);
+        to(g_now.clarity, t.clarity);
+        to(g_now.waves, t.waves);
+        to(g_now.profile, t.profile);
+        to(g_now.cover, t.cover);
+        to(g_now.thickness, t.thickness);
+        to(g_now.detail, t.detail);
+        to(g_now.puff, t.puff);
+    }
+
+    void WindFrame(float dt)
+    {
+        const WindSettings& w = g_cfg.wind;
+        renderer::WindSettings s;
+        s.enabled = w.enabled;
+        s.strength = w.strength;
+        s.gustAmount = w.gusts;
+        s.weatherResponse = w.storms;
+        g_wind.Configure(s);
+        if (!w.enabled)
+            return;
+        float grade = 0.0f;
+        const char* source = nullptr;
+        const int kind = WeatherEffective(grade, source);
+        const renderer::WindState& n = g_wind.Update({ kind, grade }, dt);
+        const CloudSettings& cl = g_cfg.clouds;
+        const float a = cl.windDeg * 0.0174532925f;
+        g_drift[0] += (n.direction.x * n.strength - cosf(a)) * cl.windSpeed * renderer::WindDelta(dt);
+        g_drift[1] += (n.direction.y * n.strength - sinf(a)) * cl.windSpeed * renderer::WindDelta(dt);
+    }
+
+    // The sea under the wind (friends-graphics, WaterSeaState.h): a swell is left in a calm.
+    float SeaEnergy()
+    {
+        return g_cfg.wind.enabled ? 0.2f + 0.8f * g_wind.State().strength : 1.0f;
+    }
+
+    float Agitation()
+    {
+        const float m = g_now.waves * SeaEnergy();
+        return (std::min)((std::max)(m, 0.0f), 2.6f);
+    }
+
+    bool SeaChanged()
+    {
+        return g_now.waves != 1.0f || g_cfg.wind.enabled;
+    }
+}
+
+ZoneLook ZoneLookOf(int id, bool withIni)
+{
+    ZoneLook z;
+    z.id = id;
+    for (const Row& r : kZones)
+        if (r.id == id)
+        {
+            z.name = r.name;
+            z.deep = r.deep; z.tint = r.tint; z.absorb = r.absorb;
+            z.clarity = r.clarity; z.waves = r.waves;
+            z.cloudCover = r.cover; z.cloudThickness = r.thickness; z.cloudDetail = r.detail; z.cloudPuff = r.puff;
+            break;
+        }
+    if (withIni)
+        for (const ZoneOverride& o : g_cfg.zones.overrides)
+            if (o.id == id)
+            {
+                if (!o.name.empty()) z.name = o.name;
+                if (o.deep != kZoneUnset) z.deep = o.deep;
+                if (o.tint != kZoneUnset) z.tint = o.tint;
+                if (o.absorb != kZoneUnset) z.absorb = o.absorb;
+                if (o.clarity >= 0.0f) z.clarity = o.clarity;
+                if (o.waves >= 0.0f) z.waves = o.waves;
+                if (o.cloudCover >= 0.0f) z.cloudCover = o.cloudCover;
+                if (o.cloudThickness >= 0.0f) z.cloudThickness = o.cloudThickness;
+                break;
+            }
+    if (z.name.empty())
+        z.name = "Zone " + std::to_string(id);
+    return z;
+}
+
+int ZoneCurrent()
+{
+    return g_zone;
+}
+
+void ZonesFrameEnd()
+{
+    const double now = Now();
+    const float dt = g_last > 0.0 ? static_cast<float>((std::min)((std::max)(now - g_last, 0.0), 0.25)) : 0.0f;
+    g_last = now;
+
+    // A new id counts once it has stood for 0.3 seconds. 0 and an unreadable id keep the zone before.
+    int id = ClientAreaId();
+    if (id == 33 && ClientInArea(35))
+        id = 35;   // Booty Bay has water of its own
+    if (id > 0)
+    {
+        if (id != g_seen)
+        {
+            g_seen = id;
+            g_seenAt = now;
+        }
+        if (id != g_zone && (!g_primed || now - g_seenAt >= 0.3))
+        {
+            g_zone = id;
+            const ZoneLook z = ZoneLookOf(id, true);
+            char deep[16] = "the sky's";
+            if (z.deep >= 0)
+                snprintf(deep, sizeof(deep), "%06X", static_cast<unsigned>(z.deep));
+            Log("zones: %d %s: water colour %s, clarity %.2f, waves %.2f, clouds %.2f", id, z.name.c_str(), deep,
+                z.clarity, z.waves, z.cloudCover);
+        }
+    }
+    const ZoneSettings& s = g_cfg.zones;
+    if (s.water || s.waves || s.clouds || g_now.colour > 0.0f || g_now.profile > 0.0f || g_now.waves != 1.0f ||
+        g_now.clarity != 1.0f)
+        Ease(Target(ZoneLookOf(g_zone, true)), g_primed ? 1.0f - expf(-3.0f * dt / kFade) : 1.0f);
+    if (g_zone > 0)
+        g_primed = true;
+    WindFrame(dt);
+}
+
+void ZonesLeaveWorld()
+{
+    g_primed = false;
+    g_seen = 0;
+    g_last = 0.0;
+    g_drift[0] = g_drift[1] = 0.0;
+}
+
+void ZoneWaterColour(float deep[3], float absorb[3])
+{
+    const float f = g_now.colour * g_cfg.zones.waterStrength;
+    if (f <= 0.0f)
+        return;
+    for (int i = 0; i < 3; ++i)
+    {
+        deep[i] += (g_now.deep[i] - deep[i]) * f;
+        absorb[i] += (g_now.absorb[i] - absorb[i]) * f;
+    }
+}
+
+float ZoneClarity()
+{
+    return 1.0f + (g_now.clarity - 1.0f) * g_cfg.zones.waterStrength;
+}
+
+float ZoneWaveHeight()
+{
+    const float h = g_cfg.water.waveHeight;
+    return SeaChanged() ? (std::min)(h * Agitation(), 3.0f) : h;
+}
+
+float ZoneChop()
+{
+    const float w = g_cfg.water.waves;
+    return SeaChanged() ? (std::min)(w * sqrtf(Agitation()), 3.0f) : w;
+}
+
+float ZoneWhitecaps()
+{
+    const float c = g_cfg.water.whitecaps;
+    if (!SeaChanged())
+        return c;
+    const float air = g_cfg.wind.enabled ? g_wind.State().strength : 1.0f;
+    return (std::min)(c * air * (0.45f + 0.55f * Agitation()), 1.0f);
+}
+
+bool ZoneCloudsOn()
+{
+    return g_now.profile > 0.0f;
+}
+
+float ZoneCloudCover(float cover)
+{
+    return ZoneCloudsOn() ? cover * g_now.cover : cover;
+}
+
+float ZoneCloudOpacity(float opacity)
+{
+    return ZoneCloudsOn() ? (std::min)(opacity * g_now.thickness, (std::max)(opacity, 0.95f)) : opacity;
+}
+
+float ZoneCloudSoftness(float softness)
+{
+    return ZoneCloudsOn() ? (std::min)(softness + (1.0f - g_now.detail) * 0.6f, (std::max)(softness, 1.0f)) : softness;
+}
+
+float ZoneCloudPuffiness(float puffiness)
+{
+    return ZoneCloudsOn() ? (std::min)((std::max)(puffiness + g_now.puff * 0.35f, 0.0f), 1.0f) : puffiness;
+}
+
+float ZoneCloudPresetShare()
+{
+    return 1.0f - g_now.profile;
+}
+
+bool WindLive(float dir[2], float& strength)
+{
+    if (!g_cfg.wind.enabled)
+        return false;
+    const renderer::WindState& n = g_wind.State();
+    dir[0] = n.direction.x;
+    dir[1] = n.direction.y;
+    strength = n.strength;
+    return true;
+}
+
+void WindCloudDrift(double drift[2])
+{
+    drift[0] = g_drift[0];
+    drift[1] = g_drift[1];
+}

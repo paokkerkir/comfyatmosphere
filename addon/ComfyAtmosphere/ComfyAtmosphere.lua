@@ -3065,6 +3065,24 @@ for _, setting in ipairs({
     });
 end
 
+for _, setting in ipairs({
+    { "comfyZoneWater", "Zone Water", "The water takes the zone's own colour and clarity: murky swamps, clear mountain lakes. Zones without their own, such as Turtle WoW's, keep the sky's colour until you tune them below." },
+    { "comfyZoneWaterStrength", "Zone Water Strength", "How much of the zone's colour and clarity the water takes, in percent.", "comfyZoneWater", 100, 5 },
+    { "comfyZoneWaves", "Zone Waves", "Calm ponds inland, rough water on open coasts. Multiplies Wave Height and the open water's foam." },
+    { "comfyZoneClouds", "Zone Clouds", "The clouds' cover and thickness follow the zone: few over deserts, heavy over mountains. Rain still closes the sky." },
+    { "comfyWind", "Shared Wind", "One wind for the clouds, the fog, the grass, the sea and the rain. It gusts, turns slowly and rises in storms. While it is on, your clouds are your own: other players see theirs elsewhere." },
+    { "comfyWindStrength", "Wind Strength", "How hard it blows, in percent. 100 is a breeze.", "comfyWind", 200, 10 },
+    { "comfyWindGusts", "Wind Gusts", "How much the wind comes and goes, in percent.", "comfyWind", 100, 5 },
+    { "comfyWindStorms", "Wind in Storms", "How much rain, snow and sandstorms raise the wind, in percent.", "comfyWind", 200, 10 },
+}) do
+    local slider = setting[4] ~= nil;
+    table.insert(ENTRIES, {
+        cvar = setting[1], name = setting[2], desc = setting[3], type = slider and "slider" or "checkbutton",
+        dependency = slider and { setting[4], "1" } or nil,
+        minval = slider and 0 or nil, maxval = setting[5], step = setting[6], numberLabels = slider and 1 or nil,
+    });
+end
+
 table.insert(ENTRIES, {
     cvar = "comfyCloudColorSource", name = "Color Source",
     desc = "Choose where Stylized mode gets its cloud colors.",
@@ -3131,6 +3149,8 @@ local WINDOW_SECTIONS = {
 	{ "Color", { "comfyColor", "comfyDaySaturation", "comfyNightSaturation", "comfyGameGlow" } },
 	{ "Grass", { "comfyGrass", "comfyGrassWind", "comfyGrassSpeed", "comfyGrassWaveLength", "comfyGrassWindDir",
 	             "comfyGrassLean", "comfyGrassParting", "comfyGrassPartingRadius", "frillDensity" } },
+	{ "Zones", { "comfyZoneWater", "comfyZoneWaterStrength", "comfyZoneWaves", "comfyZoneClouds",
+	             "comfyWind", "comfyWindStrength", "comfyWindGusts", "comfyWindStorms" } },
 	{ "Water", { "comfyWater", "comfyWaterZoneSaturation", "comfyWaterSunset", "comfyWaterBright", "comfyWaterClarity", "comfyWaterReflect", "comfyWaterBend", "comfyWaterCover", "comfyWaterFoam", "comfyWaterFoamDrawn", "comfyWaterFoamSize", "comfyWaterFoamReach", "comfyWaterFoamEdge", "comfyWaterWakeFoam", "comfyWaterShipWake", "comfyWaterShipForward", "comfyWaterShipDepth", "comfyWaterLakeSwash", "comfyWaterLakeFoam", "comfyWaterLakeWaves", "comfyWaterRain", "comfyWaterObjectFoam", "comfyWaterObjectFoamWidth", "comfyWaterOpenFoam", "comfyWaterOpenFoamAmount", "comfyWaterSwash", "comfyWaterSwashHeight", "comfyWaterSwashLength", "comfyWaterSwashSpeed", "comfyWaterWetSand", "comfyWaterWetSandDistance", "comfyWaterWake", "comfyWaterRippleDepth", "comfyWaterRippleMoving", "comfyWaterRippleSpread", "comfyWaterRippleSpreadMoving", "comfyWaterJumpRipple",
 	             "comfyWaterEdge", "comfyWaterEdgeWidth",
 	             "comfyWaterGlint", "comfyWaterMoonGlint", "comfyWaterGlintSize",
@@ -3583,6 +3603,156 @@ local function CloudZoneBuild(parent, y)
 	end);
 	zoneEditor.save:Disable();
 	return y;
+end
+
+-- One zone's own look (2026-12-26): "/atmos zonelook" answers with the zone you are in, and the same with values
+-- writes its [Zone:id] in comfyatmos.ini. Fields 1 to 3 are colours in hex, empty for none; the rest percentages.
+zoneEditor.look = {};
+zoneEditor.lookFields = {
+	{ "Water Colour", "The colour deep water turns, as RRGGBB. Empty: the sky's colour, as without Zone Water." },
+	{ "Water Tint", "Multiplies the water colour. 808080 changes nothing." },
+	{ "Absorption", "What the water takes out of the light: E88F66 takes red first, so things under it turn blue." },
+	{ "Clarity %", "How far you see into the water, times Water Clarity." },
+	{ "Waves %", "The swell, the small waves and the open water's foam. 50 is a calm pond, 150 a rough coast." },
+	{ "Cloud Cover %", "How much of the sky the clouds cover, times Cloud Cover." },
+	{ "Cloud Thickness %", "How much the clouds hide." },
+};
+
+zoneEditor.LookSwatch = function(field)
+	local _, _, r, g, b = string.find(field:GetText(), "^(%x%x)(%x%x)(%x%x)$");
+	if r then
+		field.swatch:SetTexture(tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255);
+	else
+		field.swatch:SetTexture(0.2, 0.2, 0.2);
+	end
+end
+
+zoneEditor.LookPick = function(field)
+	local before = field:GetText();
+	local _, _, r, g, b = string.find(before, "^(%x%x)(%x%x)(%x%x)$");
+	ColorPickerFrame.func = nil;
+	ColorPickerFrame.hasOpacity = nil;
+	ColorPickerFrame.opacityFunc = nil;
+	ColorPickerFrame:SetColorRGB(tonumber(r or "80", 16) / 255, tonumber(g or "80", 16) / 255, tonumber(b or "80", 16) / 255);
+	ColorPickerFrame.func = function()
+		local nr, ng, nb = ColorPickerFrame:GetColorRGB();
+		field:SetText(string.format("%02X%02X%02X", math.floor(nr * 255 + 0.5), math.floor(ng * 255 + 0.5), math.floor(nb * 255 + 0.5)));
+	end;
+	ColorPickerFrame.cancelFunc = function()
+		field:SetText(before);
+	end;
+	ColorPickerFrame:SetFrameStrata("FULLSCREEN_DIALOG");
+	ShowUIPanel(ColorPickerFrame);
+end
+
+zoneEditor.BuildLook = function(parent, y)
+	local look = zoneEditor.look;
+	local function AddButton(label, callback)
+		local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate");
+		button:SetWidth(CONTENT_WIDTH - 12);
+		button:SetHeight(22);
+		button:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y);
+		button:SetText(label);
+		button:SetScript("OnClick", callback);
+		y = y - 26;
+		return button;
+	end
+	y = y - 8;
+	look.title = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall");
+	look.title:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y);
+	look.title:SetWidth(CONTENT_WIDTH - 12);
+	look.title:SetJustifyH("LEFT");
+	look.title:SetText("Tune the zone you are in");
+	y = y - 18;
+	AddButton("Load This Zone", function()
+		SlashCmdList["COMFYATMOS"]("zonelook");
+	end);
+	look.fields = {};
+	for i, info in ipairs(zoneEditor.lookFields) do
+		local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall");
+		text:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y - 4);
+		text:SetText(info[1]);
+		local field = CreateFrame("EditBox", "ComfyAtmosphereZoneLookValue" .. i, parent, "InputBoxTemplate");
+		field:SetWidth(52);
+		field:SetHeight(20);
+		field:SetPoint("TOPRIGHT", parent, "TOPRIGHT", i <= 3 and -30 or -8, y);
+		field:SetAutoFocus(false);
+		field:SetMaxLetters(6);
+		field.comfyInfo = info;
+		field:SetScript("OnEnterPressed", function() this:ClearFocus(); end);
+		field:SetScript("OnEscapePressed", function() this:ClearFocus(); end);
+		field:SetScript("OnEnter", function()
+			GameTooltip:SetOwner(this, "ANCHOR_RIGHT");
+			GameTooltip:SetText(this.comfyInfo[1], 1, 1, 1);
+			GameTooltip:AddLine(this.comfyInfo[2], NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b, 1);
+			GameTooltip:Show();
+		end);
+		field:SetScript("OnLeave", WindowTooltipHide);
+		if i <= 3 then
+			local pick = CreateFrame("Button", nil, parent);
+			pick:SetWidth(16);
+			pick:SetHeight(16);
+			pick:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -8, y - 2);
+			field.swatch = pick:CreateTexture(nil, "ARTWORK");
+			field.swatch:SetAllPoints(pick);
+			field.swatch:SetTexture(0.2, 0.2, 0.2);
+			pick.comfyField = field;
+			pick:SetScript("OnClick", function() zoneEditor.LookPick(this.comfyField); end);
+			field:SetScript("OnTextChanged", function() zoneEditor.LookSwatch(this); end);
+		end
+		look.fields[i] = field;
+		y = y - 25;
+	end
+	look.save = AddButton("Save This Zone", function()
+		local values = { look.zone };
+		for i, field in ipairs(look.fields) do
+			local value = field:GetText();
+			if i <= 3 then
+				if value == "" then
+					value = "none";
+				elseif not string.find(value, "^%x%x%x%x%x%x$") then
+					Say("A colour is six hex digits, as 0D2F4A, or empty for the sky's colour.");
+					return;
+				end
+			elseif not tonumber(value) then
+				Say("Enter a number in every zone field.");
+				return;
+			end
+			table.insert(values, value);
+		end
+		SlashCmdList["COMFYATMOS"]("zonelook " .. table.concat(values, " "));
+	end);
+	look.reset = AddButton("Reset This Zone", function()
+		SlashCmdList["COMFYATMOS"]("zonelook reset " .. look.zone);
+	end);
+	look.save:Disable();
+	look.reset:Disable();
+	return y;
+end
+
+zoneEditor.LookReply = function(reply)
+	local look = zoneEditor.look;
+	if not look.save then
+		return false;
+	end
+	if reply == "zone-look-saved" then
+		look.save:Disable();
+		look.reset:Disable();
+		return true, true;
+	end
+	local _, _, zone, deep, tint, absorb, clarity, waves, cover, thickness, name =
+		string.find(reply, "^zone%-look (%d+) (%w+) (%w+) (%w+) (%d+) (%d+) (%d+) (%d+) (.+)$");
+	if not zone then
+		return false;
+	end
+	look.zone = zone;
+	look.title:SetText(name);
+	for i, value in ipairs({ deep, tint, absorb, clarity, waves, cover, thickness }) do
+		look.fields[i]:SetText(value == "none" and "" or value);
+	end
+	look.save:Enable();
+	look.reset:Enable();
+	return true;
 end
 
 local function CloudSectionBuild(content, scroll, Add, entryByCvar)
@@ -4252,6 +4422,10 @@ local function WindowBuild()
 			end
 
 			heights[t] = py;
+		elseif section[1] == "Zones" then
+			if HasCVar("comfyZoneWater") then
+				heights[t] = zoneEditor.BuildLook(contents[t], heights[t]);
+			end
 		elseif WINDOW_SECTIONS[t][1] == "Time" then
 			heights[t] = TimeSectionBuild(contents[t], heights[t], CONTENT_WIDTH);
 		end
@@ -4540,7 +4714,12 @@ tuneFrame:SetScript("OnUpdate", function()
 				local reply = GetCVar(name);
 				local _, _, cvar, value = string.find(reply, "^cloud%-cvar (comfyCloud%w*) ([%d.e+%-]+)$");
 				local _, _, area, revision, fields, name = string.find(reply, "^cloud%-zone (%d+) (%d+) ([%d.e+%-]+ [%d.e+%-]+ [%d.e+%-]+ [%d.e+%-]+ [%d.e+%-]+) (.+)$");
-				if reply == "cloud-zone-saved" and zoneEditor.save then
+				local lookReply, lookAgain = zoneEditor.LookReply(reply);
+				if lookReply then
+					if lookAgain then
+						table.insert(tuneQueue, "zonelook");
+					end
+				elseif reply == "cloud-zone-saved" and zoneEditor.save then
 					zoneEditor.save:Disable();
 					table.insert(tuneQueue, "zone");
 				elseif area and zoneEditor.save then

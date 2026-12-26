@@ -74,6 +74,7 @@
 #include "client.h"
 #include "common.h"
 #include "config.h"
+#include "zones.h"
 #include "cover.h"
 #include "depth.h"
 #include "sun.h"
@@ -1669,10 +1670,17 @@ bool VolumeDraw(IDirect3DDevice9* dev)
         const double dt = g_windLast > 0.0 ? (std::min)(now - g_windLast, 0.25) : 0.0;
         g_windLast = now;
         const double a = fs.windDeg * 3.14159265358979 / 180.0;
+        double north = cos(a) * fs.windSpeed, west = -sin(a) * fs.windSpeed;
+        float windDir[2], windNow = 1.0f;
+        if (WindLive(windDir, windNow))   // the shared wind's way, and as much stronger as it is (zones.cpp)
+        {
+            north = windDir[0] * windNow * fs.windSpeed;
+            west = windDir[1] * windNow * fs.windSpeed;
+        }
         const double tile = 4.0 * fs.scale;   // the large octave has 4 cells across the tile
         // 0 degrees blows north (+x), 90 east (-y). The noise moves with the air, so it is read against it.
-        g_wind[0] = fmod(g_wind[0] - cos(a) * fs.windSpeed * dt, tile);
-        g_wind[1] = fmod(g_wind[1] + sin(a) * fs.windSpeed * dt, tile);
+        g_wind[0] = fmod(g_wind[0] - north * dt, tile);
+        g_wind[1] = fmod(g_wind[1] - west * dt, tile);
         g_wind[2] = fmod(g_wind[2] - 0.08 * fs.windSpeed * dt, tile);
         for (int i = 0; i < 3; ++i)
         {

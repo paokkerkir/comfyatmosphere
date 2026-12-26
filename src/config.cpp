@@ -249,6 +249,50 @@ namespace
                 cl.presets.push_back(std::move(pr));
         }
     }
+
+    // "0D2F4A" or "0x0D2F4A"; "none" for no colour; anything else is left unset.
+    int ReadZoneColour(const wchar_t* sec, const wchar_t* key, const wchar_t* ini)
+    {
+        wchar_t buf[64] = {};
+        GetPrivateProfileStringW(sec, key, L"", buf, 64, ini);
+        if (_wcsnicmp(buf, L"none", 4) == 0)
+            return -1;
+        wchar_t* end = nullptr;
+        const unsigned long v = wcstoul(buf, &end, 16);
+        return end == buf || v > 0xFFFFFF ? kZoneUnset : static_cast<int>(v);
+    }
+
+    void LoadZoneOverrides(ZoneSettings& z, const wchar_t* ini)
+    {
+        z.overrides.clear();
+        std::vector<wchar_t> names(32768, 0);
+        if (GetPrivateProfileSectionNamesW(names.data(), static_cast<DWORD>(names.size()), ini) == 0)
+            return;
+        for (const wchar_t* sec = names.data(); *sec; sec += wcslen(sec) + 1)
+        {
+            if (_wcsnicmp(sec, L"Zone:", 5) != 0)
+                continue;
+            ZoneOverride o;
+            o.id = _wtoi(sec + 5);
+            if (o.id <= 0)
+                continue;
+            wchar_t name[64] = {};
+            GetPrivateProfileStringW(sec, L"Name", L"", name, 64, ini);
+            o.name = Narrow(name);
+            o.deep = ReadZoneColour(sec, L"Deep", ini);
+            o.tint = ReadZoneColour(sec, L"Tint", ini);
+            o.absorb = ReadZoneColour(sec, L"Absorb", ini);
+            const auto read = [&](const wchar_t* key, float lo, float hi) {
+                const float v = ReadSectionF(sec, key, -1.0f, ini);
+                return v < 0.0f ? -1.0f : Clamp(v, lo, hi);
+            };
+            o.clarity        = read(L"Clarity", 0.1f, 4.0f);
+            o.waves          = read(L"Waves", 0.0f, 3.0f);
+            o.cloudCover     = read(L"CloudCover", 0.0f, 3.0f);
+            o.cloudThickness = read(L"CloudThickness", 0.0f, 3.0f);
+            z.overrides.push_back(std::move(o));
+        }
+    }
 }
 
 bool ResolveIniPath(HMODULE self, wchar_t* out, size_t count)
@@ -463,6 +507,16 @@ void LoadSettings(const wchar_t* ini)
     LoadCloudLayer(kCloudsL3, cl.layer3, ini);
 
     LoadZonePresets(cl, ini);
+
+    s.zones.water         = GetB(L"zones", L"water", s.zones.water, ini);
+    s.zones.waterStrength = Clamp(GetF(L"zones", L"waterStrength", s.zones.waterStrength, ini), 0.0f, 1.0f);
+    s.zones.waves         = GetB(L"zones", L"waves", s.zones.waves, ini);
+    s.zones.clouds        = GetB(L"zones", L"clouds", s.zones.clouds, ini);
+    LoadZoneOverrides(s.zones, ini);
+    s.wind.enabled  = GetB(L"wind", L"enabled", s.wind.enabled, ini);
+    s.wind.strength = Clamp(GetF(L"wind", L"strength", s.wind.strength, ini), 0.0f, 2.0f);
+    s.wind.gusts    = Clamp(GetF(L"wind", L"gusts", s.wind.gusts, ini), 0.0f, 1.0f);
+    s.wind.storms   = Clamp(GetF(L"wind", L"storms", s.wind.storms, ini), 0.0f, 2.0f);
     s.water.enabled     = GetB(kWater, L"enabled", s.water.enabled, ini);
     s.water.foam        = Clamp(GetF(kWater, L"foam",      s.water.foam,      ini), 0.0f, 1.0f);
     s.water.foamWidth   = Clamp(GetF(kWater, L"foamWidth", s.water.foamWidth, ini), 0.1f, 10.0f);

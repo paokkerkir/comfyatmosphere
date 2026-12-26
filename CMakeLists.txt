@@ -7,7 +7,7 @@ cmake_policy(SET CMP0091 NEW)
 # Static CRT: the DLL is dropped into a game folder that may have no VC++ redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(comfyatmos VERSION 0.23.1 LANGUAGES CXX RC)
+project(comfyatmos VERSION 0.24.0 LANGUAGES CXX RC)
 configure_file(cmake/comfyatmos.rc.in "${CMAKE_CURRENT_BINARY_DIR}/comfyatmos.rc" @ONLY)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -52,6 +52,7 @@ add_library(comfyatmos SHARED
     src/shadercache.cpp
     src/memtrace.cpp
     src/clouds.cpp
+    src/zones.cpp
     src/cloudshapes.cpp
     src/weather.cpp
     src/textprotection.cpp

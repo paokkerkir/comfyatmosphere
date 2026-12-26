@@ -29,6 +29,7 @@
 #include "common.h"
 #include "cover.h"
 #include "config.h"
+#include "zones.h"
 #include "cvars.h"
 #include "report.h"
 #include "depth.h"
@@ -1303,6 +1304,7 @@ namespace
                 g_haveWorldFog = g_haveWorldFogColor = g_haveLastFogColor = false;
                 g_raysArmed = g_volumePending = false;
                 CloudsLeaveWorld();
+                ZonesLeaveWorld();
             }
             g_inWorld = inWorld;
             // [depth] seeThroughNear: the camera this near your character means the client may be fading it.
@@ -1578,7 +1580,10 @@ namespace
         SpellsFrame();
         WeatherFrameEnd();
         if (g_inWorld)
+        {
             CloudsFrameEnd();
+            ZonesFrameEnd();
+        }
         MistFileReady();   // the rain mist's texture asked of the loader until it is read
         SplashFileReady(); // and the rain splash's
         g_frameDraws = 0;
@@ -2603,6 +2608,25 @@ namespace
         return streak;
     }
 
+    // The shared wind slants the rain (2026-12-26). The client's rain shader (Shaders\Vertex\rain.bls) takes each
+    // streak's corner relative to the camera and multiplies it by c0 to c3, the view and the projection a row each.
+    // With x and y moved by the height times s, a drop also drifts down the wind as it falls. The streaks end where
+    // the client ends them, so none comes under a roof. The rows as they were go in saved, to be put back.
+    bool RainSlant(IDirect3DDevice9* dev, float saved[16])
+    {
+        float dir[2], strength = 0.0f;
+        if (!WindLive(dir, strength) || strength < 0.02f ||
+            FAILED(dev->lpVtbl->GetVertexShaderConstantF(dev, 0, saved, 4)))
+            return false;
+        const float s = -(std::min)(0.15f * strength, 0.4f);   // yards to the side a yard of fall
+        float c[16];
+        memcpy(c, saved, sizeof(c));
+        for (int r = 0; r < 4; ++r)
+            c[r * 4 + 2] += s * (c[r * 4] * dir[0] + c[r * 4 + 1] * dir[1]);
+        g_oSetVSConstF(dev, 0, c, 4);
+        return true;
+    }
+
     // The game's rain clouds, for [sky] hideRainClouds (2026-10-11, the owner: "smoke" a few seconds after a shower
     // starts, over the land and the sky; over the flat white sky of [clouds] debug 2 it showed as grey puffs drifting
     // in front of everything). Two probes, dry and in rain, showed rain adds two draws. Besides the streaks there is a
@@ -2958,6 +2982,13 @@ namespace
         }
         if (g_cfg.sky.hideRainStreaks && !g_inPass && g_vshader && IsRainStreak(dev))
             return S_OK;   // not forwarded, whatever [general] enabled says: a tool for screenshots
+        float slant[16];
+        if (g_cfg.wind.enabled && g_cfg.master && !g_inPass && g_vshader && IsRainStreak(dev) && RainSlant(dev, slant))
+        {
+            const HRESULT hr = g_oDrawPrim(dev, prim, sv, pc);
+            g_oSetVSConstF(dev, 0, slant, 4);
+            return hr;
+        }
         if (g_cfg.sky.hideRainClouds && !g_inPass && g_vshader && IsRainCloud(dev))
         {
             if (g_probe.active)

@@ -9,6 +9,7 @@ bool ClientPlayer(float pos[3], bool* onShip = nullptr);   // local player world
                                                           // or zeppelin, the camera's (see client.cpp)
 bool ClientPlayerMounted(bool& mounted);   // whether the local player rides a mount
 bool ClientHour(float& hour);         // the game's time of day, 0..24
+bool ClientInArea(int id);            // the zone or the sub-zone the client itself stands in is this one
 int  ClientAreaId();                  // current AreaId (zone/sub-zone, 0x00B71EA8); -1 if unreadable
 int  ClientWeatherSlots();            // CMapWeather effect slots (+0x28/+0x2C/+0x30): 0 clear, 1 rain, 2 snow, 3 sand, -1 unknown
 int  ClientWeatherPulse();            // CMapWeather +0x20 pulse: 0..3, -1 idle, -2 no manager, -3 error

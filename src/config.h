@@ -869,8 +869,37 @@ struct BenchSettings
     float measure = 5.0f;    // seconds each step is measured
 };
 
+// By zone (zones.cpp, 2026-12-26): the water's colour and clarity, the waves, the clouds. The INI's [Zone:id].
+constexpr int kZoneUnset = -2;   // not in the INI: the built-in value; -1 is no colour
+struct ZoneOverride
+{
+    int         id = 0;
+    std::string name;
+    int         deep = kZoneUnset, tint = kZoneUnset, absorb = kZoneUnset;
+    float       clarity = -1.0f, waves = -1.0f, cloudCover = -1.0f, cloudThickness = -1.0f;   // below 0: unset
+};
+struct ZoneSettings
+{
+    bool  water  = false;         // the water's colour and clarity (Zone Water)
+    float waterStrength = 1.0f;   // 0..1: how much of it (Zone Water Strength)
+    bool  waves  = false;         // calm ponds, rough coasts (Zone Waves)
+    bool  clouds = false;         // the clouds' cover and thickness (Zone Clouds)
+    std::vector<ZoneOverride> overrides;
+};
+
+// One wind for the clouds, the fog, the grass, the sea and the rain (zones.cpp, 2026-12-26).
+struct WindSettings
+{
+    bool  enabled  = false;   // (Shared Wind)
+    float strength = 1.0f;    // 0..2: 1 is a breeze (Wind Strength)
+    float gusts    = 0.35f;   // 0..1: how much it comes and goes (Wind Gusts)
+    float storms   = 1.0f;    // 0..2: how much rain, snow and sand raise it (Wind in Storms)
+};
+
 struct Settings
 {
+    ZoneSettings zones;
+    WindSettings wind;
     SkySettings  sky;
     CloudSettings clouds;
     WaterSettings water;

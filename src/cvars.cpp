@@ -56,6 +56,7 @@
 #include "client.h"
 #include "clouds.h"
 #include "config.h"
+#include "zones.h"
 #include "timeofday.h"
 #include "tune.h"
 
@@ -177,6 +178,8 @@ namespace
                 kSpells, kSpellQuality, kSpellIntensity, kSpellRadius, kSpellMaxLights,
                 kSpellCasting, kSpellProjectiles, kSpellAuras, kSpellTotems, kSpellAirGlow, kSpellSurface,
                 kSpellIncludeBuffs, kSpellWeaponEnchants, kSpellGroundAoe,
+                kZoneWater, kZoneWaterStrength, kZoneWaves, kZoneClouds,
+                kWind, kWindStrength, kWindGusts, kWindStorms,
 #define CLOUD_ENUM(key, field, ini, lo, hi) kCloudExtra##key,
                 CLOUD_FLOAT_CONTROLS(CLOUD_ENUM)
 #undef CLOUD_ENUM
@@ -418,6 +421,8 @@ namespace
         "comfySpells", "comfySpellQuality", "comfySpellIntensity", "comfySpellRadius", "comfySpellMaxLights",
         "comfySpellCasting", "comfySpellProjectiles", "comfySpellAuras", "comfySpellTotems", "comfySpellAirGlow", "comfySpellSurface",
         "comfySpellIncludeBuffs", "comfySpellWeaponEnchants", "comfySpellGroundAoe",
+        "comfyZoneWater", "comfyZoneWaterStrength", "comfyZoneWaves", "comfyZoneClouds",
+        "comfyWind", "comfyWindStrength", "comfyWindGusts", "comfyWindStorms",
 #define CLOUD_NAME(key, field, ini, lo, hi) "comfyCloud" #key,
         CLOUD_FLOAT_CONTROLS(CLOUD_NAME)
 #undef CLOUD_NAME
@@ -726,6 +731,14 @@ namespace
         case kNightSaturation: snprintf(out, cap, "%.0f", s.colour.night); break;
         case kGameGlow:       snprintf(out, cap, "%.0f", s.colour.gameGlow); break;    // percent already
         case kWetSandReach:   snprintf(out, cap, "%.0f", s.water.wetSandReach); break;   // yards
+        case kZoneWater:         snprintf(out, cap, "%d", s.zones.water ? 1 : 0); break;
+        case kZoneWaterStrength: snprintf(out, cap, "%.0f", s.zones.waterStrength * 100.0f); break;   // percent
+        case kZoneWaves:         snprintf(out, cap, "%d", s.zones.waves ? 1 : 0); break;
+        case kZoneClouds:        snprintf(out, cap, "%d", s.zones.clouds ? 1 : 0); break;
+        case kWind:              snprintf(out, cap, "%d", s.wind.enabled ? 1 : 0); break;
+        case kWindStrength:      snprintf(out, cap, "%.0f", s.wind.strength * 100.0f); break;   // percent
+        case kWindGusts:         snprintf(out, cap, "%.0f", s.wind.gusts * 100.0f); break;      // percent
+        case kWindStorms:        snprintf(out, cap, "%.0f", s.wind.storms * 100.0f); break;     // percent
         case kZoneSaturation: snprintf(out, cap, "%.0f", s.water.zoneSaturation * 100.0f); break;   // percent
         case kRiseFrom:       snprintf(out, cap, "%.0f", s.sunShadows.riseFrom); break;   // degrees
         case kHighest:        snprintf(out, cap, "%.0f", s.sunShadows.highest); break;  // degrees
@@ -996,6 +1009,14 @@ namespace
         if (c[kNightSaturation].seen) s.colour.night  = Clamp(c[kNightSaturation].value, 0.0f, 200.0f);
         if (c[kGameGlow].seen)        s.colour.gameGlow = Clamp(c[kGameGlow].value, 0.0f, 200.0f);
         if (c[kWetSandReach].seen)    s.water.wetSandReach = Clamp(c[kWetSandReach].value, 20.0f, 300.0f);
+        if (c[kZoneWater].seen)         s.zones.water = c[kZoneWater].value != 0.0f;
+        if (c[kZoneWaterStrength].seen) s.zones.waterStrength = Clamp(c[kZoneWaterStrength].value * 0.01f, 0.0f, 1.0f);
+        if (c[kZoneWaves].seen)         s.zones.waves = c[kZoneWaves].value != 0.0f;
+        if (c[kZoneClouds].seen)        s.zones.clouds = c[kZoneClouds].value != 0.0f;
+        if (c[kWind].seen)              s.wind.enabled = c[kWind].value != 0.0f;
+        if (c[kWindStrength].seen)      s.wind.strength = Clamp(c[kWindStrength].value * 0.01f, 0.0f, 2.0f);
+        if (c[kWindGusts].seen)         s.wind.gusts = Clamp(c[kWindGusts].value * 0.01f, 0.0f, 1.0f);
+        if (c[kWindStorms].seen)        s.wind.storms = Clamp(c[kWindStorms].value * 0.01f, 0.0f, 2.0f);
         if (c[kZoneSaturation].seen)  s.water.zoneSaturation = Clamp(c[kZoneSaturation].value * 0.01f, 0.0f, 3.0f);
         if (c[kRiseFrom].seen)        s.sunShadows.riseFrom = Clamp(c[kRiseFrom].value, 0.0f, 60.0f);
         if (c[kHighest].seen)         s.sunShadows.highest = Clamp(c[kHighest].value, 10.0f, 89.0f);
@@ -1279,6 +1300,83 @@ namespace
         return { "cloud-zone-saved", "Saved cloud preset " + preset->name + " to comfyatmos.ini." };
     }
 
+    // The addon's zone editor (2026-12-26). "zonelook": the zone you are in, as
+    // "zone-look id deep tint absorb clarity waves cover thickness name", colours in hex or none, the rest in percent.
+    // "zonelook reset id" goes back to the built-in values, "zonelook id deep ... thickness" writes [Zone:id].
+    std::vector<std::string> ZoneLookTune(const char* args, bool& reloaded)
+    {
+        const int zone = ZoneCurrent();
+        if (zone <= 0)
+            return { "The zone is not known yet." };
+        const auto hex = [](int c) {
+            char t[16];
+            snprintf(t, sizeof(t), "%06X", static_cast<unsigned>(c));
+            return c < 0 ? std::string("none") : std::string(t);
+        };
+        const auto percent = [](float v) { return std::to_string(static_cast<int>(v * 100.0f + 0.5f)); };
+        if (!*args)
+        {
+            const ZoneLook z = ZoneLookOf(zone, true);
+            return { "zone-look " + std::to_string(zone) + " " + hex(z.deep) + " " + hex(z.tint) + " " + hex(z.absorb) +
+                " " + percent(z.clarity) + " " + percent(z.waves) + " " + percent(z.cloudCover) + " " +
+                percent(z.cloudThickness) + " " + z.name };
+        }
+        int id = 0;
+        float v[4] = {};
+        std::string colour[3];
+        if (sscanf_s(args, "reset %d", &id) == 1)
+        {
+            const ZoneLook b = ZoneLookOf(id, false);
+            colour[0] = hex(b.deep); colour[1] = hex(b.tint); colour[2] = hex(b.absorb);
+            v[0] = b.clarity * 100.0f; v[1] = b.waves * 100.0f;
+            v[2] = b.cloudCover * 100.0f; v[3] = b.cloudThickness * 100.0f;
+        }
+        else
+        {
+            char c[3][8] = {};
+            if (sscanf_s(args, "%d %7s %7s %7s %f %f %f %f", &id, c[0], 8u, c[1], 8u, c[2], 8u, &v[0], &v[1], &v[2],
+                         &v[3]) != 8)
+                return { "Enter a number in every zone field." };
+            for (int i = 0; i < 3; ++i)
+            {
+                const bool six = strlen(c[i]) == 6 && strspn(c[i], "0123456789abcdefABCDEF") == 6;
+                if (!six && _stricmp(c[i], "none") != 0)
+                    return { "A colour is six hex digits, as 0D2F4A, or empty for the sky's colour." };
+                colour[i] = c[i];
+            }
+        }
+        if (id != zone)
+            return { "The zone changed. Load the zone again first." };
+        for (float x : v)
+            if (!std::isfinite(x) || x < 0.0f)
+                return { "Enter a number in every zone field." };
+        WIN32_FILE_ATTRIBUTE_DATA current = {};
+        if (GetFileAttributesExW(ConfigIniPath(), GetFileExInfoStandard, &current) && ConfigIniChanged(current))
+            return { "The INI changed. Reload it and load the zone again before saving." };
+        const std::string prefix = "Zone:" + std::to_string(id) + ".";
+        const auto ratio = [](float p, float lo, float hi) {
+            char t[16];
+            snprintf(t, sizeof(t), "%.4g", Clamp(p * 0.01f, lo, hi));
+            return std::string(t);
+        };
+        const std::string name = ZoneLookOf(id, true).name;
+        std::map<std::string, std::string> values = {
+            { prefix + "Deep", colour[0] },
+            { prefix + "Tint", colour[1] },
+            { prefix + "Absorb", colour[2] },
+            { prefix + "Clarity", ratio(v[0], 0.1f, 4.0f) },
+            { prefix + "Waves", ratio(v[1], 0.0f, 3.0f) },
+            { prefix + "CloudCover", ratio(v[2], 0.0f, 3.0f) },
+            { prefix + "CloudThickness", ratio(v[3], 0.0f, 3.0f) },
+        };
+        std::string error;
+        if (!TuneWriteIni(values, error))
+            return { error };
+        LoadSettings(ConfigIniPath());
+        reloaded = true;
+        return { "zone-look-saved", "Saved " + name + " to comfyatmos.ini." };
+    }
+
     // False when this is not the WoW.exe the addresses were found in, or [general] sliders = 0.
     bool Check()
     {
@@ -1540,6 +1638,8 @@ bool CVarsPoll()
                 lines = CloudTune(true, reloaded);
             else if (strcmp(command, "cloud discard") == 0)
                 lines = CloudTune(false, reloaded);
+            else if (strcmp(command, "zonelook") == 0 || strncmp(command, "zonelook ", 9) == 0)
+                lines = ZoneLookTune(strlen(command) > 8 ? command + 9 : "", reloaded);
             else if (strcmp(command, "zone") == 0 || strncmp(command, "zone ", 5) == 0)
                 lines = ZoneTune(strlen(command) > 4 ? command + 5 : "", reloaded);
             else

@@ -45,6 +45,7 @@
 #include "client.h"
 #include "common.h"
 #include "config.h"
+#include "zones.h"
 #include "depth.h"
 #include "mapm2.h"
 #include "mapterrain.h"
@@ -2910,17 +2911,22 @@ float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(z, uv).rrrr; }
             const float warm = (std::min)((std::max)(1.5f * (gc[0] - gc[2]) / gc[0], 0.0f), 1.0f);
             sunset = (std::min)(warm * w.sunset * lowSun, 1.0f);
         }
-        k[172] = deep[0] * day;
-        k[173] = deep[1] * day;
-        k[174] = deep[2] * day;
-        k[175] = w.surface;
         // Red is absorbed fastest, then blue, then green: the water turns teal with depth.
         // The light the water absorbs a yard, by channel: the channels furthest from its colour fastest, so what
         // lies under shallow water leans to the water's colour. Until 2026-10-02 red always went first, and the
         // sand under the water turned olive green whatever the colour was set to.
         const float dmax = (std::max)((std::max)(deep[0], deep[1]), deep[2]) + 1e-4f;
+        float absorb[3];
         for (int i = 0; i < 3; ++i)
-            k[176 + i] = (0.04f + 0.35f * (1.0f - deep[i] / dmax)) / w.clarity;
+            absorb[i] = 0.04f + 0.35f * (1.0f - deep[i] / dmax);
+        ZoneWaterColour(deep, absorb);   // the zone's own, where it has one (zones.cpp)
+        const float clarity = w.clarity * ZoneClarity();
+        k[172] = deep[0] * day;
+        k[173] = deep[1] * day;
+        k[174] = deep[2] * day;
+        k[175] = w.surface;
+        for (int i = 0; i < 3; ++i)
+            k[176 + i] = absorb[i] / clarity;
         // For the sun shadows' shade on the bed (2026-10-06): the fade of the channel the water lets through best, the
         // one that keeps the bed in view, so the shade stays in view as long as the bed does. Their own 0.25 a yard /
         // clarity took it some 2.5 times sooner; weighted by brightness it was still 3 times sooner at Water Colour 25
@@ -2955,7 +2961,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(z, uv).rrrr; }
                 g_gameSky[0], g_gameSky[1], g_gameSky[2], g_easedSky[0], g_easedSky[1], g_easedSky[2], k[172], k[173],
                 k[174], w.zoneSaturation, k[180], k[181], k[182], k[36], k[37], k[38], sunset);
         }
-        k[183] = w.waves;
+        k[183] = ZoneChop();
         // The moon's colour is the Moonlight Colour's hue ([night] moonColor), at 0.75 in its brightest channel.
         const DWORD mc = g_cfg.night.moonColor;
         const float mrgb[3] = { ((mc >> 16) & 0xFF) / 255.0f, ((mc >> 8) & 0xFF) / 255.0f, (mc & 0xFF) / 255.0f };
@@ -2971,12 +2977,12 @@ float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(z, uv).rrrr; }
         }
         for (int i = 0; i < 3; ++i)
             k[184 + i] = moonUp ? mrgb[i] / mmax * 0.75f : sunC[i];
-        k[187] = w.whitecaps;
+        k[187] = ZoneWhitecaps();
         k[188] = 1.0f / w.waveScale;
         // At sunset the sky shows more in the water, up to 0.35 (the sunset above).
         k[191] = w.reflection + (std::max)(0.35f - w.reflection, 0.0f) * sunset;
         k[190] = 0.0f;   // the screen copy: set when it is made (WaterBeforeDraw)
-        k[192] = w.waveHeight * 0.25f;
+        k[192] = ZoneWaveHeight() * 0.25f;
         k[196] = g_foamTex ? 1.0f : 0.0f;
         k[197] = 1.0f / w.shoreFoamSize;
         k[198] = w.shoreFoam;
@@ -3903,7 +3909,7 @@ namespace
         memcpy(k + 91 * 4, sw, sizeof(sw));
         // c212, the drawn foam (2026-10-05): on, 1 / its size, 1 / its reach, the open water's foam.
         const float fd[4] = { w.foamDrawn && g_foamBody ? 1.0f : 0.0f, 1.0f / w.foamCell, 1.0f / w.foamLife,
-                              w.openFoam ? w.whitecaps : 0.0f };
+                              w.openFoam ? ZoneWhitecaps() : 0.0f };
         memcpy(k + 92 * 4, fd, sizeof(fd));
         static_assert(kParts == 8, "the parting's particles are c213 to c220");
         memcpy(k + 93 * 4, g_partOut, sizeof(g_partOut));   // c213 to c220, the parting's particles
@@ -4284,7 +4290,7 @@ void WaterAfterDraw(IDirect3DDevice9* dev, const WaterChunk& c, WaterDrawFn draw
     // On a lake, a pond or a river, Lake Waves of it (2026-10-05, the owner): the swell lifted a pond's water near
     // its bank, and its edge crept up and down the sand. Point by point since 2026-10-07 (c252, SeaPoints).
     const float chunkX = p.world.m[3][0] - 16.7f + g_psc[28], chunkY = p.world.m[3][1] - 16.7f + g_psc[29];
-    vc[39] = g_sceneOk && g_cfg.water.surface > 0.0f ? g_cfg.water.waveHeight : 0.0f;
+    vc[39] = g_sceneOk && g_cfg.water.surface > 0.0f ? ZoneWaveHeight() : 0.0f;
     vc[40] = 1.0f / g_cfg.water.waveScale;
     vc[41] = c.city ? 1.0f : 0.0f;
     vc[42] = g_cfg.water.lakeWaves;
@@ -4490,7 +4496,7 @@ void WaterFlush(IDirect3DDevice9* dev)
 
     // What stays dry (StaysDry): marked in the stencil first, on the flat mesh with no depth test, and every part
     // below skips the mark. The swell's height goes in c168.z, which only the draw over the bodies reads otherwise.
-    const float swellH = (std::min)(g_cfg.water.waveHeight, 2.0f);
+    const float swellH = (std::min)(ZoneWaveHeight(), 2.0f);
     auto drawFlat = [&]()
     {
         for (const PendingChunk& p : g_pending)

@@ -4330,3 +4330,24 @@ end. Only without MSAA. It now runs as a pass of ours (`CaptureText`).
 **The sprites.** `GlowCentre` locked the client's dynamic vertex buffer with READONLY alone, so DXVK waited for the GPU,
 up to 48 times a frame: 3.9 to 13 ms in the host with 60 sprites. NOOVERWRITE goes with it for dynamic buffers. The
 colour test comes before the read. Same 480 sightings as before, value for value.
+
+## The place and the wind (2026-12-26)
+
+From friends-graphics (kasperfriend), with the author's permission: the zone values (`src/zonetable.inc`, made from its
+`EnvironmentProfiles.ini` and the client's `AreaTable.dbc`) and the wind (`src/windsystem.h`). The rest is `src/zones.cpp`.
+
+- **The zone** is `ClientAreaId`, the id the server names with its world states. A new one counts after 0.3 seconds, and
+  the values ease to it over 4 seconds. Its Booty Bay values need the client's own ids (0xB4E314, 0xB4E318).
+- **The colour** replaces the sky's in `FrameConstants`, on the CPU: the water's shader is at its register limit. Deep
+  colour x tint / 0x80 is the body. Absorption / 0x80 x 0.08 is the light lost a yard, before Water Clarity: at the
+  mod's own scale water was 10 times clearer than ours.
+- **Turtle's zones** are rows without values. Rows whose id is another place there (394, 495, 2817) or Turtle's own
+  (408, 409, 616, 2037) take none of the mod's values.
+- **The clouds** take cover, thickness, detail and type. Feature size and evolution are left out: they scale or shift
+  the noise's place, and easing them would slide the whole sky.
+- **The wind** changes all the time, so each user adds up the way gone instead of time x speed. The clouds keep their
+  shared place (UTC x wind) and add `WindCloudDrift`.
+- **The rain.** `rain.bls` multiplies a corner relative to the camera by c0 to c3, a row each. `RainSlant` shears those
+  rows by height for the draw and puts them back.
+- A build that failed part way left `bench.obj` with the old size of `Settings`, and the next incremental DLL crashed at
+  the first frame. After a change to `config.h`, build in a new folder.

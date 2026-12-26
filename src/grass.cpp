@@ -30,6 +30,7 @@
 #include "client.h"
 #include "common.h"
 #include "config.h"
+#include "zones.h"
 #include "shadercache.h"
 
 #include <cctype>
@@ -101,6 +102,24 @@ namespace
         g_wf.variance = w.variance;
         g_wf.anchor   = w.anchor;
         g_wf.scale    = w.scale;
+        // The shared wind (zones.cpp): its way and strength. Its speed changes, so the waves' way is added up frame
+        // by frame; t x speed would throw them back and forth.
+        float dir[2], strength = 1.0f;
+        if (WindLive(dir, strength))
+        {
+            static double last = 0.0;
+            static float  gone = 0.0f;
+            const double now = Now();
+            gone += w.speed * sqrtf(strength) * static_cast<float>((std::min)((std::max)(now - last, 0.0), 0.1));
+            gone = fmodf(gone, 100000.0f);
+            last = now;
+            const float ca = cosf(w.crossAngleDeg * (kTwoPi / 360.0f)), sa = sinf(w.crossAngleDeg * (kTwoPi / 360.0f));
+            g_wf.d1[0] = dir[0]; g_wf.d1[1] = dir[1];
+            g_wf.d2[0] = dir[0] * ca - dir[1] * sa; g_wf.d2[1] = dir[0] * sa + dir[1] * ca;
+            g_wf.phase1 = -fmodf(g_wf.k1 * gone, kTwoPi);
+            g_wf.phase2 = -fmodf(g_wf.k2 * 1.37f * gone, kTwoPi);
+            g_wf.scale = w.scale * (std::min)(strength, 2.0f);
+        }
     }
 
     // The parting needs the player in the grass's own space. The client renders camera-relative: its view
