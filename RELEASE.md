@@ -1,47 +1,60 @@
-# ComfyAtmosphere 0.26
+# ComfyAtmosphere 0.70
 
-26 December 2026 · WoW 1.12.1 (5875) · Windows x86
+27 December 2026 · WoW 1.12.1 (5875) · Windows x86
 
-The water mirrors what stands around it, and mechanostriders light their way at night. Both are by [lousymage](https://github.com/lousymage), from pull requests [18](https://github.com/aloofbit/comfyatmosphere/pull/18) and [19](https://github.com/aloofbit/comfyatmosphere/pull/19) to the original project, made faster here. Install the DLL and the addon together.
+Weather, trees, clouds, water and rooms now belong to the zone you stand in. Install the DLL, the INI and the addon together.
 
 > **How this was checked**: in a standalone Direct3D 9 program that loads the real DLL with DXVK 3.2.1-1-gplasync on an RTX 4080. It is not yet confirmed in game.
 
-## Water Reflections
+## Land and sky
 
-Trees, bridges, houses, players and mounts show in the water, rippling with it. Until now it reflected the sky alone.
+| Control (Zones page) | What it does |
+| --- | --- |
+| Climate | Each zone has its warmth and moisture, moved by height, water, the hour and rain. The Barrens are dry and clear, the Wetlands foggy and overcast. |
+| Land and Sea Wind | By day the wind comes in from the sea, at night it blows out to it. Ridges have more wind, valleys less. |
+| Zone Colors | A light tint for each zone, by day and by night. |
+| Swaying Trees | Trees and bushes bend with the wind and their leaves flutter. |
+| Leafier Trees | Finer leaves, with the gaps between them filled. |
+| Cloud Shadows, Far Haze | The clouds' shade moves over the land, and what is far fades into the horizon. |
+| Wet Ground | Rain darkens the ground, leaves puddles, and lamps shine in it. |
+| Daylight Indoors | The sky's light comes into rooms through doors and windows. |
 
-- **Water Reflections** on the Water page sets the strength, 0 to 100. The default is 80, and 0 gives the water as it was.
-- Only what is on the screen can be mirrored. A reflection fades near the screen's edges and with distance.
-- The presets High and Ultra set it to 80, Medium to 0.
+Clouds have a new style, **Volumetric**.
 
-Changed from the original: a tower on the far bank came out in stripes, with most of its reflection missing. It is now whole.
+## Water
 
-## Headlights
+- **Natural Water**: waves of four sizes, with a long soft glint of the sun. Off gives the painted water of 0.26.
+- **Real Ripples**: rings and wakes spread, cross and fade as waves do.
+- **Underwater Look**: a mirrored surface with a window to the sky, the sun's lines on the bed, and shafts of light. With sliders for haze and sunlight.
+- Canals are calmer than the sea. Pools inside buildings are still, in the building's own colour, with no sky or rain on them.
 
-The gnome mechanostriders' lamps throw a cone of light at night, on the ground, on walls and as a haze in the air. The nearest four in view are lit, yours included.
+## Light and fog
 
-- The **Lamps** page has a **Headlights** box and sliders for strength, beam, length and angle.
-- In `comfyatmos.ini`, `[headlight] models` lists the words in a mount's model name that give it a lamp, so other mounts can have one too.
+- **Fog on Spells** (Fog page): spells, flames and smoke take the fog at their own distance. A fire in front of a misty hill no longer pales with the hill. Very bright spells are only partly corrected, and spell effects that are neither particles nor glowing models are left as they were.
+- Two lamps in the same place now count as one, so they no longer light twice as bright.
 
 ## What they cost
 
 Graphics card time for one frame, at 2560 x 1410 with 8x MSAA on an RTX 4080:
 
-| | As submitted | In 0.26 |
-| --- | --- | --- |
-| Water Reflections, three views | 0.20 to 0.30 ms | 0.1 ms at most |
-| Headlights, four in view | 0.61 ms | too little to measure |
+| | Time |
+| --- | --- |
+| Natural Water and Real Ripples, against the painted water | too little to measure |
+| Underwater Look, only under water | 0.3 to 0.45 ms |
+| Cloud Shadows, Far Haze and Wet Ground | 0.07 ms |
+| Volumetric clouds, against the old style | 0.19 ms |
+| Daylight Indoors | 0.13 to 0.17 ms |
+| Fog on Spells, 100 particle draws | 0.07 ms of processor time |
 
-With no mechanostrider about, or by day, Headlights draw nothing.
-
-## Also from pull request 19
-
-- The water's shader no longer uses an instruction that fails under Wine. Not tested under Wine here.
-- Its fixes for a growing log file and for the minimap menu were already in this build.
+The first start after the update prepares new shaders in the background. For some seconds the water keeps its old look, then changes once.
 
 ## Installation
 
 1. Close WoW and back up your INI.
 2. Place `comfyatmos.dll` beside `WoW.exe` and load it through `dlls.txt` with VanillaFixes or Turtle WoW's built-in loader.
-3. Keep your existing `comfyatmos.ini`. The new settings use their defaults when they are not in it.
+3. Use the new `comfyatmos.ini`, or keep yours: settings it does not have use their defaults.
 4. Copy the matching `Interface/AddOns/ComfyAtmosphere` folder and open `/atmos` in game.
+
+## Credits
+
+See [Project](README.md#project) in the README.

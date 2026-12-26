@@ -4451,3 +4451,23 @@ inside the cone, 12 steps there. Not measurable. The same picture in seven views
 With no lamp in reach the client's unit list is read four times a second.
 
 The host needs a model in the scene: the world's depth range is voted by its draws, and without one it is taken as 0 to 1.
+
+## Natural water, the view from under it, and fog on spells (2026-12-27)
+
+**Natural water and ripples** (`waterfield.cpp`, switches `WATER_SEA` and `WATER_RIPPLES` in `water.cpp`). One looping sea, 128 x 128 x 64
+frames and 9.1 MB, is worked out once on a thread (0.1 s) and read at four sizes. Ripples are the wave equation on a 512 x 512 map of 64
+yards, 30 steps a second. The sea always takes the ripples: without them, and with the reflections, the shader passes 224 constants. The
+painted water is drawn until the worker has the wanted shader (`ShaderCacheReady`), some 3 s on a first run.
+A test that starts on an empty shader cache measures the change of water: run it twice.
+
+**Under the water** (`underwater.cpp`). The client's own answer for the eye decides: 0x00C7F288 (15 none, low two bits 0 water, 1 sea, 2
+lava, 3 slime) and 0x00C7BC60 (yards under the surface), both from its query at 0x6809C0. The land pass (shade, wet, haze) is left out there.
+The water's colour is the client's fog colour, so zones and hours follow. Host mode `below <msaa>`.
+
+**Fog on spells** (`airfog.cpp`). Holding the draws back was tried and removed (*Spells dark in caves and in shade*). Now each draw is made
+where the client makes it, its colour changed beforehand by the last frame's fog result, so that the fog to come leaves what the fog at the
+draw's distance would: C' = C Ta / Tb. Fixed function particles (format 0x142) have a place for each pixel, models through the client's
+vertex shader one distance (c31 to c33, the first bone), additive ones alone. Host mode `spellfog <msaa>` compares a spell in front of a
+wall 250 yards off with one that has the wall right behind it. At the shipped density the additive ones were 30 of 255 off, now 8 to 10; a
+blended one had the wrong hue (12.6) and now lacks some red (13.2), since the sun's light on the wall is not known to the shader. The rest is
+the screen's own limit of 255: a bright spell cannot be made brighter than it before the fog takes its part.
