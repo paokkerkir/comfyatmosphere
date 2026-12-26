@@ -1,8 +1,10 @@
-# ComfyAtmosphere 0.25
+# ComfyAtmosphere 0.25.1
 
 26 December 2026 · WoW 1.12.1 (5875) · Windows x86
 
 Fixes a way this mod's water could disappear and leave only the game's own, and makes Cloud Zone Presets part of Zone Clouds. Install the DLL and the addon together.
+
+**New in 0.25.1**: your cloud presets go before the zone table. In 0.25 the table's cover and thickness replaced a preset's in the original game's zones.
 
 > **How this was checked**: with a test of the zone code, and in a standalone Direct3D 9 program that loads the real DLL with DXVK 3.2.1-1-gplasync on an RTX 4080. Nothing here has been confirmed inside WoW yet.
 
@@ -19,7 +21,7 @@ It is not proven that this is what happens in your game. If the water still disa
 - **Tune the zone you are in** has four more fields: Cloud Brightness, Cloud Speed, Cloud Sky Tint and Cloud Weather. Only what you change is saved. Reset This Zone goes back to the shipped look.
 - Your `[Preset:...]` sections still work, as looks shared by several zones. A saved `[Zone:id]` goes on top.
 
-**What looks different**: if Zone Clouds was off, the clouds in the original game's zones now take their cover and thickness from the zone table, in place of the preset's `CoverageAdd`. Zones without cloud values in the table, such as Alah'Thalas, keep their preset's cover. If you had turned the presets off in the addon, turn Zone Clouds off once.
+**Which values count**: a saved `[Zone:id]` first, then the zone's `[Preset:...]`, then the zone table. A zone in a preset takes all its clouds from the preset. The table's clouds are only for the few zones in no preset: the open seas, Undercity, Ironforge and Thunder Bluff. If you had turned the presets off in the addon, turn Zone Clouds off once.
 
 ## Installation
 

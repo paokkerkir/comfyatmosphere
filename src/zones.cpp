@@ -173,8 +173,8 @@ ZoneLook ZoneLookOf(int id, bool withIni)
             z.cloudCover = r.cover; z.cloudThickness = r.thickness; z.cloudDetail = r.detail; z.cloudPuff = r.puff;
             break;
         }
-    // The cloud presets, one look shared by several zones. Their cover is an amount added; here it becomes a factor, as
-    // the table's is, and only where the table has no clouds for the zone.
+    // The cloud presets, one look shared by several zones. They go before the table: a zone in one takes no clouds from
+    // the table. Their cover is an amount added; here it becomes a factor, as the table's is.
     const CloudSettings& cl = g_cfg.clouds;
     const auto holds = [&](const CloudZonePreset& p, int area) {
         return std::find(p.areaIds.begin(), p.areaIds.end(), area) != p.areaIds.end();
@@ -188,8 +188,9 @@ ZoneLook ZoneLookOf(int id, bool withIni)
             z.cloudSkyTint = p.tintMix;
             z.cloudWeather = p.weatherBlendSpeedMult;
             const float base = cl.style == 1 ? cl.layer1.coverage : cl.cover;
-            if (z.cloudCover == 1.0f && z.cloudThickness == 1.0f && z.cloudDetail == 1.0f && z.cloudPuff == 0.0f && base > 0.01f)
-                z.cloudCover = (std::max)(1.0f + p.coverageAdd / base, 0.0f);
+            z.cloudCover = base > 0.01f ? (std::max)(1.0f + p.coverageAdd / base, 0.0f) : 1.0f;
+            z.cloudThickness = z.cloudDetail = 1.0f;
+            z.cloudPuff = 0.0f;
             break;
         }
     if (withIni)

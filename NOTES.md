@@ -4363,7 +4363,8 @@ is now counted by `ReportWaterMiss`. The likely source in the game is a DLL that
 UnitXP_SP3; not proven. The client's own water path (0x6816D0) does nothing that depends on the view.
 
 **The clouds.** `[clouds] zonePresets` and `[zones] clouds` were two switches for the same thing. `ZoneLookOf` now builds
-one look: the table, then the zone's `[Preset:...]`, then `[Zone:id]`. A preset's `CoverageAdd` becomes a factor of the
-first layer's cover, and only for zones whose table row has no clouds; other layers and rain differ slightly from
+one look: the table, then the zone's `[Preset:...]`, then `[Zone:id]`, the last one winning. A zone in a preset takes no
+clouds from the table (0.25 let the table's cover win; the owner wants the presets first). `CoverageAdd` becomes a
+factor of the first layer's cover; other layers and rain differ slightly from
 before. An INI with the old switch: on if either is on. A save of Zone Clouds writes the old switch too, or it would
 turn the clouds back on.
