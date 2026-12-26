@@ -36,6 +36,7 @@
 #include "grade.h"
 #include "clouds.h"
 #include "weather.h"
+#include "eyewater.h"
 #include "grass.h"
 #include "lights.h"
 #include "lampglow.h"
@@ -1411,6 +1412,7 @@ namespace
         const int restored = RestoreSlots();
         GrassDetach();
         WeatherDetach();
+        EyeWaterDetach();
         DepthDetach(dev);   // after the slots: its SetDepthStencilSurface goes straight to the device
         ShadowReset();
         VolumeReset();
@@ -1584,6 +1586,7 @@ namespace
         LightsFrame();
         SpellsFrame();
         WeatherFrameEnd();
+        EyeWaterFrameEnd();
         if (g_inWorld)
         {
             CloudsFrameEnd();

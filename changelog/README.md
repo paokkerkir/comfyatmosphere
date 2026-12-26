@@ -5,6 +5,7 @@ controls it adds. The reasoning and the measurements are in `NOTES.md`, one sect
 
 ## 2026-12-26
 
+- [0.25.4 release notes](2026-12-26-release-0.25.4.md): no underwater light while the camera is above the water.
 - [0.25.3 release notes](2026-12-26-release-0.25.3.md): units' names keep their colours, darker under the water as in the game; new defaults.
 - [0.25.2 release notes](2026-12-26-release-0.25.2.md): the checker under water, and overhead names with MSAA and lexara112.dll.
 - [0.25.1 release notes](2026-12-26-release-0.25.1.md): cloud presets go before the zone table.

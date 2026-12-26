@@ -4409,3 +4409,10 @@ off (red 131, 53, 29; yellow 135, 107, 39). It needs a water that writes depth: 
 **The shipped defaults (2026-12-26)** are the owner's, read from the client: `comfyatmos.ini` with `Config.wtf`'s moved
 sliders over it, since the client keeps those there and they win. The built-in values in `config.h` were left as they
 were, so an older INI without `[spells]`, `[zones]` or `[wind]` does not turn them on by an upgrade.
+
+**The deep's light over the water** (2026-12-26; the client's own fault, seen with the DLL off too). The client's liquid
+query (0x6809C0, the result in 0x00C7F288) takes the lowest of the near plane's four corners (0x00C7BCD8, z at +8) for the
+camera's height. `eyewater.cpp` jumps over that loop (0x6809E0: 33 C9 to EB 21) while our water is on, so the query is at
+the eye, as `WaterReplacesSurface`. The underwater fog had hidden that the near plane cuts the water off with the eye that
+close: `WaterFlush` draws the chunk under the camera once more with the clip-space depth times -0.0001, which keeps only
+what lies nearer than the near plane. Host mode `eye [WoW.exe] [msaa]` runs the client's own loop at its address.

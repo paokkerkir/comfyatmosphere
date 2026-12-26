@@ -4660,6 +4660,43 @@ void WaterFlush(IDirect3DDevice9* dev)
         }
     }
 
+    // The water nearer than the near plane (2026-12-26). With the eye a few centimetres over the surface the near plane
+    // cut the water off and the bare bed showed from there down to the screen's edge. The client hid that under its
+    // underwater fog, which it no longer turns on there (eyewater.cpp). Once more, the chunk the camera stands in with
+    // the depth's sign turned: the clip at 0 then keeps just what it cut before. All the rest lies behind it.
+    if (surface && !(g_cfg.water.debugSkip & 2))
+    {
+        float cam[3] = {}, wz = 0.0f;
+        const bool level = ClientCamera(cam) && (CityWaterAt(cam[0], cam[1], cam[2], wz) || MapWaterHeight(cam[0], cam[1], wz));
+        if (!level || (cam[2] >= wz && cam[2] < wz + 1.0f))
+        {
+            if (skipBodies)
+                d->SetRenderState(dev, D3DRS_STENCILENABLE, FALSE);
+            d->SetRenderState(dev, D3DRS_ZENABLE, TRUE);
+            d->SetRenderState(dev, D3DRS_ZWRITEENABLE, TRUE);
+            d->SetRenderState(dev, D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+            d->SetRenderState(dev, D3DRS_DEPTHBIAS, 0);
+            d->SetPixelShader(dev, (g_cfg.water.debugSkip & 16) && g_psFlat ? g_psFlat : g_ps);   // the bodies' pass left its own
+            for (const PendingChunk& p : g_pending)
+            {
+                const float x = p.world.m[3][0], y = p.world.m[3][1];   // its corner from the camera; it reaches 33.3 yards back
+                if (!p.c.city && (x < -1.0f || x > 34.4f || y < -1.0f || y > 34.4f))
+                    continue;
+                const float sw2[4] = { g_psc[192], g_psc[193], g_psc[194], p.c.city ? 1.0f : 0.0f };
+                SetChunkReg(dev, kPsReg + 48, g_c168, sw2);
+                bind(p, true);
+                float turned[14 * 4];
+                memcpy(turned, p.vc, sizeof(turned));
+                for (const int k : { 2, 6, 10, 14, 34 })   // the depth in c240 to c243, and a yard up's in c248
+                    turned[k] *= -0.0001f;
+                d->SetVertexShaderConstantF(dev, kVsReg, turned, 14);
+                drawGame(p);
+            }
+            if (skipBodies)
+                d->SetRenderState(dev, D3DRS_STENCILENABLE, TRUE);
+        }
+    }
+
     // The undisturbed mesh is the lower bound of the displaced surface.
     // Use LESS with no bias so a sample covered by the normal biased water
     // pass cannot be repainted. Only run the material in uncovered samples.
