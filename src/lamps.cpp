@@ -1634,6 +1634,40 @@ int LampsGather(const float cam[3], const D3DMATRIX& viewProj, LampLight* out, i
         l.spell = false;
         g_gathered.push_back(l);
     }
+    // Twin lights (2026-12-27, the idea from Luxvelum by Stormhand-dev): one torch can carry two lights, a yard or two
+    // apart, of one colour and reach, and shines twice as bright as its neighbour. They are one here. In an order of place,
+    // not of distance: the one that stays is the same from wherever you look.
+    if (g_gathered.size() > 1)
+    {
+        constexpr float kTwin = 2.5f;
+        std::sort(g_gathered.begin(), g_gathered.end(), [](const LampLight& a, const LampLight& b) {
+            return a.pos[0] != b.pos[0] ? a.pos[0] < b.pos[0] : a.pos[1] != b.pos[1] ? a.pos[1] < b.pos[1] : a.pos[2] < b.pos[2];
+        });
+        size_t kept = 0;
+        for (size_t i = 0; i < g_gathered.size(); ++i)
+        {
+            const LampLight l = g_gathered[i];
+            const float lt = (std::max)({ l.colour[0], l.colour[1], l.colour[2], 1e-4f });
+            bool twin = false;
+            for (size_t k = kept; k-- > 0 && !twin && l.pos[0] - g_gathered[k].pos[0] <= kTwin;)
+            {
+                LampLight& o = g_gathered[k];
+                const float d[3] = { l.pos[0] - o.pos[0], l.pos[1] - o.pos[1], l.pos[2] - o.pos[2] };
+                if (o.fill != l.fill || o.kind != l.kind || Len3(d) > kTwin ||
+                    fabsf(o.reach - l.reach) > 0.1f * (std::max)(o.reach, l.reach))
+                    continue;
+                const float ot = (std::max)({ o.colour[0], o.colour[1], o.colour[2], 1e-4f });
+                twin = true;
+                for (int c = 0; c < 3; ++c)
+                    twin = twin && fabsf(o.colour[c] / ot - l.colour[c] / lt) < 0.15f;
+                if (twin && lt > ot)
+                    memcpy(o.colour, l.colour, sizeof(o.colour));   // the one that has faded in further
+            }
+            if (!twin)
+                g_gathered[kept++] = l;
+        }
+        g_gathered.resize(kept);
+    }
     // The stabiliser. Match this frame's lights to the held ones (the nearest within kStabSame yards).
     const double dtRaw = now - g_heldTime;
     const bool   fresh = g_heldTime <= 0.0 || dtRaw > kStabReset || dtRaw < 0.0;

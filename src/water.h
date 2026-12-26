@@ -15,6 +15,7 @@ struct WaterChunk
     const D3DMATRIX* view;    // rotation only
     const D3DMATRIX* proj;
     bool             city = false;   // water in a building (a WMO's liquid): no depth in its vertices, no swell
+    unsigned         pool = 0;       // in a room of it, no sky over it: 0x01rrggbb, its colour (WaterPool)
 };
 
 bool WaterWanted();   // the foam draws this frame
@@ -22,6 +23,8 @@ bool WaterWanted();   // the foam draws this frame
 void WaterBeforeDraw(IDirect3DDevice9* dev, const WaterChunk& c);
 // The custom surface supplies depth. The client's flat water stays underneath as a colour fallback.
 bool WaterReplacesSurface();
+// What WaterChunk::pool says of a building's water draw, from the building's files (MapBuildingPool).
+unsigned WaterPool(const WaterChunk& c);
 // Whether the liquid texture bound at stage 0 is water's: blue or grey, not lava's red or slime's green.
 // Read once a texture, from its smallest level.
 bool WaterTextureIsWater(IDirect3DDevice9* dev, bool patchOnly = false);

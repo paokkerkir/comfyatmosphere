@@ -99,6 +99,9 @@ bool MapFloorHeight(float x, float y, float below, float& z);
 // at (x, y), from its liquid in the files (2026-10-12), for a point `z` from 3 yards under it to 1 yard over it. False where the
 // building is not held (the map tiles in full: the shadows read them) or has no water there.
 bool MapBuildingWaterAt(const float origin[3], float x, float y, float z, float& wz);
+// The water of the building placed at `origin`: 0 when it lies in the open air or is not held, else a pool in a room, as
+// 0x01rrggbb with the colour the building's file gives it (0x01000000: none). The pool with this many vertices decides.
+unsigned MapBuildingPool(const float origin[3], unsigned vertices);
 void MapBuildingWaterLog(const float origin[3], float x, float y);   // for the probe: why MapBuildingWaterAt says no
 // The ground's height from the tiles loaded, at a point; false where no tile is held.
 bool MapGroundHeight(float x, float y, float& z);

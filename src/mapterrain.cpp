@@ -2307,6 +2307,27 @@ bool MapFloorHeight(float x, float y, float below, float& z)
     return found;
 }
 
+unsigned MapBuildingPool(const float origin[3], unsigned vertices)
+{
+    for (const Inst& i : g_insts)
+    {
+        if (i.m->state != Model::kReady || i.m->liquids.empty() || fabsf(i.p->pos[0] - origin[0]) > 1.0f ||
+            fabsf(i.p->pos[1] - origin[1]) > 1.0f || fabsf(i.p->pos[2] - origin[2]) > 1.0f)
+            continue;
+        const WmoLiquid* same = nullptr;
+        for (const WmoLiquid& l : i.m->liquids)
+            if (static_cast<unsigned>(l.xv * l.yv) == vertices && (!same || !l.indoor))
+                same = &l;   // two alike: the one in the open air
+        if (!same || !same->indoor)
+            return 0;
+        unsigned rgb = 0;
+        for (int k = 0; k < 3; ++k)
+            rgb = rgb << 8 | static_cast<unsigned>(same->colour[k] * 255.0f + 0.5f);
+        return 0x01000000u | (rgb == 0x959595u ? 0u : rgb);   // the editor's grey: no colour was chosen
+    }
+    return 0;
+}
+
 bool MapBuildingWaterAt(const float origin[3], float x, float y, float z, float& wz)
 {
     bool found = false;

@@ -50,6 +50,10 @@ struct WmoLiquid
     float                corner[3] = {};
     std::vector<float>   height;
     std::vector<uint8_t> flags;
+    bool                 indoor = false;   // a room's pool: no sky over it (2026-12-27)
+    int                  mat = -1;         // the header's material, and its colour (r, g, b), which the client takes for a
+    float                colour[3] = {};   // room's water; 0 with none
+    int                  wet = 0;          // its tiles with water: the client's draw has two triangles for each
 };
 
 // A way for daylight into a room (2026-12-27): a doorway to the open air (a portal, MOPT) or a window's panes (the

@@ -1903,6 +1903,9 @@ float4 main(float2 vpos : VPOS) : COLOR
     bool               g_copyOk = false;
     bool               g_copyFailLogged = false;
     float              g_psc[90 * 4];           // this frame's pixel constants: c120 to c209
+    float              g_deepRaw[3] = { 0.06f, 0.33f, 0.32f };   // the deep water's colour before the hour dims it
+    int                g_place = 0;             // the run being drawn: 0 the map's water, 1 a building's under the sky, 2 a room's pool
+    unsigned           g_poolColour = 0;        // and that pool's colour (WaterChunk::pool)
 
     // The pass's frame state (2026-10-06). Until then each chunk set all of c120 to c223 and our five textures
     // with their sampler states, and took the textures off again after its draws: about 50 calls a chunk, and
@@ -3036,6 +3039,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(z, uv).rrrr; }
             absorb[i] = 0.04f + 0.35f * (1.0f - deep[i] / dmax);
         ZoneWaterColour(deep, absorb);   // the zone's own, where it has one (zones.cpp)
         const float clarity = w.clarity * ZoneClarity();
+        memcpy(g_deepRaw, deep, sizeof(g_deepRaw));
         k[172] = deep[0] * day;
         k[173] = deep[1] * day;
         k[174] = deep[2] * day;
@@ -4052,6 +4056,36 @@ namespace
         const float wl = beam ? ls.beamLength + (two ? 10000.0f : 0.0f) : 0.0f;
         const float rain[4] = { g_rain, w.rain, way[0] * wl, way[1] * wl };
         memcpy(k + 103 * 4, rain, sizeof(rain));
+        // A building's water (2026-12-27): a canal lies under the sky but out of the wind, and a room's pool has no sky, sun,
+        // moon or rain over it at all: still water, dark as its room, in which the lamps and what stands round it show.
+        if (g_place)
+        {
+            k[183] *= g_place == 2 ? 0.3f : 0.65f;   // the waves
+            k[371] = 0.0f;                           // the open water's foam
+        }
+        if (g_place == 2)
+        {
+            k[171] = k[335] = k[411] = 0.0f;   // the sun's, the moon's and the lighthouse's glint
+            k[413] = 0.0f;                     // the rain
+            k[39]  = 0.0f;                     // the sky's glow
+            k[358] = 0.0f;                     // the foam round what stands in it
+            // Its colour: the building's own (Maraudon's orange, a druid tower's teal, a crypt's dark green), the
+            // brightness kept to what a room bears; Water Colour's where the file has none.
+            float deep[3];
+            for (int i = 0; i < 3; ++i)
+                deep[i] = (g_poolColour & 0xFFFFFFu) ? ((g_poolColour >> (16 - 8 * i)) & 0xFF) / 255.0f : g_deepRaw[i];
+            const float luma = 0.299f * deep[0] + 0.587f * deep[1] + 0.114f * deep[2] + 1e-4f;
+            const float fit  = (std::min)((std::max)(luma * 0.6f, 0.05f), 0.2f) / luma;
+            const float top  = (std::max)((std::max)(deep[0], deep[1]), deep[2]) + 1e-4f;
+            for (int i = 0; i < 3; ++i)
+            {
+                k[172 + i] = (std::min)(deep[i] * fit, 0.6f);            // the same by day and by night
+                k[176 + i] = (0.04f + 0.35f * (1.0f - deep[i] / top)) / w.clarity;
+                const float room = 0.05f + 0.4f * k[172 + i];            // what it mirrors of the walls
+                k[180 + i] = room;
+                k[20 + i]  = (std::min)(k[20 + i], room);
+            }
+        }
         dev->lpVtbl->SetPixelShaderConstantF(dev, kPsReg, k, kFrameRegs);
         // c100 to c104, Water Reflections: the camera that puts a point on the screen, and the strength, the reach and
         // the thickness (below the client's c31 and our passes' c71; c120 to c223 are all taken).
@@ -4366,10 +4400,19 @@ static void FinishChangedWaterRun(IDirect3DDevice9* dev, const WaterChunk& c)
 {
     const auto& first = g_pending.front();
     D3DVIEWPORT9 vp = {};
-    if (memcmp(c.proj, &first.proj, sizeof(first.proj)) ||
+    if (c.city != first.c.city || c.pool != first.c.pool || memcmp(c.proj, &first.proj, sizeof(first.proj)) ||
         memcmp(c.view, &first.view, sizeof(first.view)) ||
         (SUCCEEDED(dev->lpVtbl->GetViewport(dev, &vp)) && memcmp(&vp, &g_runViewport, sizeof(vp))))
         WaterFlush(dev);
+}
+
+unsigned WaterPool(const WaterChunk& c)
+{
+    float cam[3];
+    if (!c.city || !ClientCamera(cam))
+        return 0;
+    const float o[3] = { c.world->m[3][0] + cam[0], c.world->m[3][1] + cam[1], c.world->m[3][2] + cam[2] };
+    return MapBuildingPool(o, c.numVertices);
 }
 
 void WaterAfterDraw(IDirect3DDevice9* dev, const WaterChunk& c, WaterDrawFn draw)
@@ -4431,6 +4474,8 @@ void WaterAfterDraw(IDirect3DDevice9* dev, const WaterChunk& c, WaterDrawFn draw
     p.sw[1] = 0.55f * g_cfg.water.swashSpeed;
     p.sw[2] = sea ? 1.0f : g_cfg.water.lakeFoam;
     p.sw[3] = sea ? 1.0f : g_cfg.water.lakeSwash;
+    if (c.pool)
+        p.sw[2] = p.sw[3] = 0.0f;
     if (g_probeOn && std::hypot(p.world.m[3][0] - 16.7f, p.world.m[3][1] - 16.7f) < 70.0f)
     {
         int seaPoints = 0;
@@ -4568,6 +4613,8 @@ void WaterFlush(IDirect3DDevice9* dev)
     memcpy(g_ssrVP, &viewProj, sizeof(g_ssrVP));   // this batch's camera, for Water Reflections
     if (Invert(viewProj, inverse))
         memcpy(g_psc + 340, &inverse, sizeof(inverse));
+    g_place = !first.c.city ? 0 : first.c.pool ? 2 : 1;
+    g_poolColour = first.c.pool;
     SetFrameState(dev);
 
     // Each chunk's buffers, set when they differ from the last chunk's.

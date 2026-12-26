@@ -272,6 +272,12 @@ namespace
                         for (size_t i = 0; i < verts; ++i)
                             memcpy(&l.height[i], &d[s + 8 + 30 + i * 8 + 4], 4);
                         l.flags.assign(&d[s + 8 + 30 + verts * 8], &d[s + 8 + 30 + verts * 8] + tiles);
+                        l.indoor = indoor;
+                        uint16_t mat;
+                        memcpy(&mat, &d[s + 8 + 28], 2);
+                        l.mat = mat;
+                        for (const uint8_t t8 : l.flags)
+                            l.wet += (t8 & 0x0F) != 0x0F ? 1 : 0;
                         out.liquids.push_back(std::move(l));
                     }
                 }
@@ -835,7 +841,7 @@ bool WmoLoad(const std::string& rootName, WmoMesh& out)
     std::vector<uint8_t> d;
     if (!MpqRead(rootName.c_str(), d))
         return false;
-    std::vector<uint32_t> blend, texOff;
+    std::vector<uint32_t> blend, texOff, matDiff;
     std::string motx;
     for (size_t o = 0; o + 8 <= d.size();)
     {
@@ -853,6 +859,7 @@ bool WmoLoad(const std::string& rootName, WmoMesh& out)
             {
                 blend.push_back(U32(d, o + 8 + m + 8));
                 texOff.push_back(U32(d, o + 8 + m + 12));   // its first texture, an offset into MOTX
+                matDiff.push_back(U32(d, o + 8 + m + 28));
             }
         if (tag == kMOTX)
             motx.assign(reinterpret_cast<const char*>(&d[o + 8]), size);
@@ -885,6 +892,10 @@ bool WmoLoad(const std::string& rootName, WmoMesh& out)
         if (MpqRead((stem + name).c_str(), d) && Group(d, blend, glass, pane, glassPts, out))
             ++out.groupsRead;
     }
+    for (WmoLiquid& l : out.liquids)
+        if (l.mat >= 0 && static_cast<size_t>(l.mat) < matDiff.size())
+            for (int k = 0; k < 3; ++k)
+                l.colour[k] = ((matDiff[l.mat] >> (16 - 8 * k)) & 0xFF) / 255.0f;
     LampsInGeometry(glassPts, out);
     Floors(out);
     return out.groupsRead > 0 && !out.idx.empty();

@@ -3741,7 +3741,7 @@ namespace
             WaterProbeTexture(dev, "Indexed", nv, pc, g_frameDraws, isWater);
         if (liquid != kNotLiquid)
         {
-            const WaterChunk chunk = { prim, bvi, mvi, nv, si, pc, &g_world, &g_viewAll, &g_projAll,
+            WaterChunk chunk = { prim, bvi, mvi, nv, si, pc, &g_world, &g_viewAll, &g_projAll,
                                        liquid == kCityWater };
             WaterProbeDraw(dev, chunk, g_frameDraws, isWater);
             // [water] debug 6 (Debug View 21): the game's own liquid draws as they really reach the screen, in a
@@ -3775,6 +3775,7 @@ namespace
                 // drawn over each chunk after the client's.
                 const unsigned long long w0 = g_hookTiming ? __rdtsc() : 0;
                 TextProtectionWaterBegan();
+                chunk.pool = WaterPool(chunk);
                 g_inPass = true;
                 WaterBeforeDraw(dev, chunk);
                 g_inPass = false;
