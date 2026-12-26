@@ -52,6 +52,17 @@ struct WmoLiquid
     std::vector<uint8_t> flags;
 };
 
+// A way for daylight into a room (2026-12-27): a doorway to the open air (a portal, MOPT) or a window's panes (the
+// triangles of a material whose texture is a window). A rectangle in the building's own space.
+struct WmoOpening
+{
+    float c[3], n[3];      // its middle, and the direction into the room
+    float u[3], v[3];      // along its sides, unit length
+    float hu, hv;          // half its sides, yards
+    float lo[3], hi[3];    // the room's box
+    bool  window;
+};
+
 struct WmoMesh
 {
     std::vector<float>    v;     // x y z in the building's own space
@@ -66,6 +77,7 @@ struct WmoMesh
     std::vector<WmoLight> lights;          // its candles, torches and fires (MODD, by name)
     WmoFloors             floors;
     std::vector<WmoLiquid> liquids;        // its groups' liquids
+    std::vector<WmoOpening> openings;      // where daylight comes in (daylight.cpp)
 };
 
 struct M2Model;

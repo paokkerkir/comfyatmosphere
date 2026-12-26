@@ -194,6 +194,7 @@ namespace
         std::vector<std::vector<float>> indoorTris;        // and their triangles, for the ceiling test
         std::vector<WmoLight>   lights;                    // its lights, own space: kept too
         WmoFloors               floors;                    // its floors, own space: kept too (MapFloorHeight)
+        std::vector<WmoOpening> openings;                  // its doors and windows, own space: kept too
         std::vector<WmoLiquid>  liquids;                   // its liquids, own space: kept too (MapBuildingWaterAt)
         std::vector<WmoSpan>    spans;                     // each group's triangles and box: kept too (Buried)
         bool                    used = true;
@@ -1972,6 +1973,7 @@ void MapTerrainUpdate(IDirect3DDevice9* dev, const float player[3], float reach,
             m.indoor = m.mesh.indoor;
             m.indoorTris = std::move(m.mesh.indoorTris);
             m.lights = m.mesh.lights;
+            m.openings = m.mesh.openings;
             m.floors = std::move(m.mesh.floors);
             m.liquids = std::move(m.mesh.liquids);
             m.spans = std::move(m.mesh.spans);
@@ -2042,6 +2044,64 @@ int MapLightsNear(const float at[3], float radius, MapLight* out, int max)
                       { return a.first < b.first; });
     for (int i = 0; i < n; ++i)
         out[i] = inReach[i].second;
+    return n;
+}
+
+int MapOpeningsNear(const float at[3], float radius, MapOpening* out, int max)
+{
+    int n = 0;
+    for (const Inst& i : g_insts)
+    {
+        if (i.m->state != Model::kReady || i.m->openings.empty() || i.p->rot[2][2] < 0.999f)
+            continue;
+        bool off = false;
+        for (int j = 0; j < 3; ++j)
+            off = off || at[j] < i.lo[j] - radius || at[j] > i.hi[j] + radius;
+        if (off)
+            continue;
+        const auto turn = [&](const float o[3], float w[3]) {
+            for (int j = 0; j < 3; ++j)
+                w[j] = o[0] * i.p->rot[0][j] + o[1] * i.p->rot[1][j] + o[2] * i.p->rot[2][j];
+        };
+        for (const WmoOpening& o : i.m->openings)
+        {
+            MapOpening m;
+            turn(o.c, m.c);
+            float d2 = 0.0f;
+            for (int j = 0; j < 3; ++j)
+            {
+                m.c[j] += i.p->pos[j];
+                d2 += (m.c[j] - at[j]) * (m.c[j] - at[j]);
+            }
+            m.dist = sqrtf(d2);
+            if (m.dist > radius)
+                continue;
+            int p = n < max ? n++ : max;
+            while (p > 0 && out[p - 1].dist > m.dist)
+            {
+                if (p < max) out[p] = out[p - 1];
+                --p;
+            }
+            if (p >= max)
+                continue;
+            turn(o.n, m.n);
+            turn(o.u, m.u);
+            turn(o.v, m.v);
+            m.hu = o.hu;
+            m.hv = o.hv;
+            m.window = o.window;
+            const float mid[3] = { (o.lo[0] + o.hi[0]) * 0.5f, (o.lo[1] + o.hi[1]) * 0.5f, (o.lo[2] + o.hi[2]) * 0.5f };
+            turn(mid, m.room);
+            for (int j = 0; j < 3; ++j)
+            {
+                m.room[j] += i.p->pos[j];
+                m.half[j] = (o.hi[j] - o.lo[j]) * 0.5f;
+            }
+            m.turn[0] = i.p->rot[0][0];
+            m.turn[1] = i.p->rot[0][1];
+            out[p] = m;
+        }
+    }
     return n;
 }
 

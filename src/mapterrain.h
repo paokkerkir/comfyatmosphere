@@ -73,6 +73,18 @@ struct MapLight
 // The lights within radius yards of `at`, up to max; and how many are held.
 int MapLightsNear(const float at[3], float radius, MapLight* out, int max);
 unsigned MapLightCount();
+// A doorway or window of a building from the files, in the world (WmoOpening). The room: its middle, half its sides, and the
+// turn: a world offset q is (q.x * turn[0] + q.y * turn[1], q.y * turn[0] - q.x * turn[1], q.z) in the room.
+struct MapOpening
+{
+    float c[3], n[3], u[3], v[3];
+    float hu, hv;
+    float room[3], half[3], turn[2];
+    float dist;      // yards from `at`
+    bool  window;
+};
+// Those within radius yards of `at`, nearest first, up to max. Upright buildings only.
+int MapOpeningsNear(const float at[3], float radius, MapOpening* out, int max);
 // The probe: every game object within radius yards, with its display id, model and the light it gives.
 void MapObjectsLog(const float at[3], float radius);
 // Whether a point stands in one of the indoor groups (rooms, cellars) of a building from the files: the group of

@@ -537,6 +537,8 @@ void LoadSettings(const wchar_t* ini)
     NATURE_PERCENTS(NATURE_LOAD)
 #undef NATURE_LOAD
     s.land.hazeDistance = Clamp(GetF(L"land", L"hazeDistance", s.land.hazeDistance, ini), 100.0f, 5000.0f);
+    s.daylight.reach    = Clamp(GetF(L"daylight", L"reach", s.daylight.reach, ini), 0.5f, 2.0f);
+    s.daylight.debug    = GetB(L"daylight", L"debug", s.daylight.debug != 0, ini) ? 1 : 0;
     s.land.testWet      = Clamp(GetF(L"land", L"testWet", s.land.testWet, ini), 0.0f, 1.0f);
     s.land.debug        = GetB(L"land", L"debug", s.land.debug != 0, ini) ? 1 : 0;
     s.wind.enabled  = GetB(L"wind", L"enabled", s.wind.enabled, ini);

@@ -32,6 +32,7 @@
 #include "config.h"
 #include "zones.h"
 #include "foliage.h"
+#include "daylight.h"
 #include "land.h"
 #include "cvars.h"
 #include "report.h"
@@ -809,7 +810,7 @@ namespace
         }
         BenchSectionBegin(dev, kBenchMask);
         BodyMarkWorldEnded(dev);               // the body mask, from the stencil, before anything is rebound
-        DepthWorldEnded(dev, VolumeActive() || SpellsRenderable() || LandActive());   // a multisampled depth buffer is resolved only for the pass
+        DepthWorldEnded(dev, VolumeActive() || SpellsRenderable() || LandActive() || DaylightActive());   // a multisampled depth buffer is resolved only for the pass
         BenchSectionEnd(dev, kBenchMask, true);
         if (VolumeLightActive())     // the map costs more than the light does; it is only for the light
         {
@@ -820,7 +821,7 @@ namespace
         }
         else
         {
-            if (VolumeActive() || SpellsRenderable() || LandActive())      // the fog or spells alone: the world camera, and no map
+            if (VolumeActive() || SpellsRenderable() || LandActive() || DaylightActive())      // the fog or spells alone: the world camera, and no map
             {
                 ShadowVotesEnded();
                 g_volumePending = true;
@@ -894,7 +895,10 @@ namespace
             BenchSectionEnd(dev, kBenchSunShadows, shaded);
             BenchSectionBegin(dev, kBenchVolume);
             if (!shadowDebug)
-                LandDraw(dev);   // the shade, the wet and the haze, under the fog
+            {
+                LandDraw(dev);       // the shade, the wet and the haze, under the fog
+                DaylightDraw(dev);   // the rooms' daylight
+            }
             const bool drawn = !shadowDebug && VolumeDraw(dev);
             BenchSectionEnd(dev, kBenchVolume, drawn);
             // The fog around lamps, which reads the same depth and camera, and draws at night too.
@@ -1235,6 +1239,7 @@ namespace
         HeadlightReset();
         FoliageReset();
         LandReset();
+        DaylightReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainRelease();
@@ -1444,6 +1449,7 @@ namespace
         HeadlightReset();
         FoliageReset();
         LandReset();
+        DaylightReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainDetach();
@@ -1711,6 +1717,7 @@ namespace
             HeadlightProbe();
             FoliageProbe();
             LandProbe();
+            DaylightProbe();
             GrassProbe();
             LightsProbe();
             WeatherProbe();

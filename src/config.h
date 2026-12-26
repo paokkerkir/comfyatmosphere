@@ -957,6 +957,15 @@ struct LandSettings
     int   debug         = 0;       // 1: what it adds, over black
 };
 
+// Daylight in rooms (daylight.cpp).
+struct DaylightSettings
+{
+    bool  enabled  = true;   // the sky's light comes in through doors and windows (Daylight Indoors)
+    float strength = 1.0f;   // 0..2 (Daylight Strength)
+    float reach    = 1.0f;   // 0.5..2: how far into the room, INI only
+    int   debug    = 0;      // 1: the light alone
+};
+
 // The controls of 0.27 in one place: config.cpp reads them, cvars.cpp gives them their sliders and tune.cpp their names.
 // A switch: key (comfy<key>), field, section, INI key, name. A percentage: the same, and its range.
 #define NATURE_SWITCHES(X) \
@@ -967,7 +976,8 @@ struct LandSettings
     X(Leaves,         foliage.leaves,       "foliage", "leaves",  "Leafier Trees") \
     X(CloudShade,     land.shade,           "land",    "cloudShade", "Cloud Shadows") \
     X(FarHaze,        land.haze,            "land",    "haze",    "Far Haze") \
-    X(WetGround,      land.wet,             "land",    "wet",     "Wet Ground")
+    X(WetGround,      land.wet,             "land",    "wet",     "Wet Ground") \
+    X(Daylight,       daylight.enabled,     "daylight", "enabled", "Daylight Indoors")
 #define NATURE_PERCENTS(X) \
     X(ClimateStrength, climate.strength,    "climate", "strength",      "Climate Strength",     0.0f, 2.0f) \
     X(ZoneGradeStrength, zones.gradeStrength, "zones", "gradeStrength", "Zone Colors Strength", 0.0f, 1.5f) \
@@ -977,7 +987,8 @@ struct LandSettings
     X(FarHazeStrength, land.hazeStrength,   "land",    "hazeStrength",  "Far Haze Strength",    0.0f, 1.0f) \
     X(Wetness,        land.wetStrength,     "land",    "wetStrength",   "Wetness",              0.0f, 1.5f) \
     X(Puddles,        land.puddles,         "land",    "puddles",       "Puddles",              0.0f, 1.0f) \
-    X(WetLights,      land.wetLights,       "land",    "reflections",   "Wet Reflections",      0.0f, 3.0f)
+    X(WetLights,      land.wetLights,       "land",    "reflections",   "Wet Reflections",      0.0f, 3.0f) \
+    X(DaylightStrength, daylight.strength,  "daylight", "strength",     "Daylight Strength",    0.0f, 2.0f)
 
 struct Settings
 {
@@ -985,6 +996,7 @@ struct Settings
     ClimateSettings climate;
     FoliageSettings foliage;
     LandSettings land;
+    DaylightSettings daylight;
     WindSettings wind;
     SkySettings  sky;
     CloudSettings clouds;

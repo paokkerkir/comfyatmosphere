@@ -21,6 +21,7 @@ void AaShaderList();
 void BeaconShaderList();
 void HeadlightShaderList();
 void LandShaderList();
+void DaylightShaderList();
 void BodyMaskShaderList();
 void CoverShaderList();
 void GradeShaderList();
