@@ -276,6 +276,7 @@ void ShaderCacheStart(const wchar_t* dir)
     WaterShaderList();
     LampGlowShaderList();
     BeaconShaderList();
+    HeadlightShaderList();
     GradeShaderList();
     AaShaderList();
     GrassShaderList();

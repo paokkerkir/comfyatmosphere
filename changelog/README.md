@@ -25,6 +25,10 @@ controls it adds. The reasoning and the measurements are in `NOTES.md`, one sect
 
 - [Rendering, patch-W and MSAA](2026-12-22-rendering-and-msaa.md) covers logout, sky timing,
   volumetric lighting, water depth and the addon's Apply button.
+## 2026-11-01
+
+- [Headlights on the mechanostriders](2026-11-01-headlights.md): a mechanostrider's lamp lights the ground and the air
+  at night, with a box and four sliders on the Lamps page. The water shader builds under Wine again.
 
 ## 2026-10-09
 

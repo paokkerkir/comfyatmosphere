@@ -22,6 +22,7 @@
 
 #include "aa.h"
 #include "beacon.h"
+#include "headlight.h"
 #include "bench.h"
 #include <intrin.h>
 #include "bodymask.h"
@@ -902,6 +903,7 @@ namespace
         // The lighthouses (beacon.cpp): light in the air, before the saturation so it takes the world's colour.
         BenchSectionBegin(dev, kBenchBeacon);
         BeaconDraw(dev);
+        HeadlightDraw(dev);
         BenchSectionEnd(dev, kBenchBeacon, true);
         // The saturation last, over the whole world with the rays and the light in it (grade.cpp).
         BenchSectionBegin(dev, kBenchGrade);
@@ -1431,6 +1433,7 @@ namespace
         SunDotReset();
         CloudsReset();
         BeaconReset();
+        HeadlightReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainDetach();
@@ -1694,6 +1697,7 @@ namespace
             BodyMaskProbe();
             WaterProbe();
             BeaconProbe();
+            HeadlightProbe();
             GrassProbe();
             LightsProbe();
             WeatherProbe();

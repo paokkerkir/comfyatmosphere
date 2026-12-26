@@ -4416,3 +4416,15 @@ camera's height. `eyewater.cpp` jumps over that loop (0x6809E0: 33 C9 to EB 21) 
 the eye, as `WaterReplacesSurface`. The underwater fog had hidden that the near plane cuts the water off with the eye that
 close: `WaterFlush` draws the chunk under the camera once more with the clip-space depth times -0.0001, which keeps only
 what lies nearer than the near plane. Host mode `eye [WoW.exe] [msaa]` runs the client's own loop at its address.
+## Headlights (2026-11-01)
+
+**The gnome epic mount's lamp lit nothing.** `GnomeMechaStrider.m2` (patch-Z/model.MPQ, `Creature\MechaStrider\`) has no M2
+lights (0), no ribbons, and its three particle emitters sit at the back (the exhaust, x -1.58); the lamp is geometry. The
+model has an attachment 17 (bone 49, at 0.73 / 0 / 2.05) the plain MechaStrider lacks, probably the lamp, but the
+bone moves with the animation, so the lamp is placed by `[headlight] forward` and `height` from the unit's place.
+`headlight.cpp` draws a cone for every mounted unit whose mount's model file holds a word of `[headlight] models`:
+the unit list gives the mount's display id and now the facing (`playerPosOff + 12`, checked to be an angle), and
+`MapCreatureModelName` the model file through CreatureDisplayInfo.dbc and CreatureModelData.dbc. One full-screen pass
+as the lighthouses': on the surface the cone's weight times how squarely it faces the lamp (normal from `ddx`/`ddy` of
+the world position), in the air 20 jittered steps along the line of sight. Not yet measured in game: the facing's
+offset, the lamp's place and the strengths. The probe (F12) logs each lamp as `headlight:`.
