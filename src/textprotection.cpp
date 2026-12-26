@@ -6,9 +6,12 @@
 #include <windows.h>
 #include <d3d9.h>
 #include "textprotection.h"
+#include "common.h"
 #include "config.h"
+#include "depth.h"
 #include <array>
 #include <cstdint>
+#include <string>
 
 namespace
 {
@@ -21,6 +24,49 @@ namespace
     bool g_clearedThisFrame = false;
     bool g_hasCapturedText = false;
     bool g_capturingText = false;
+    IDirect3DSurface9* g_textDepth = nullptr;   // borrowed (depth.cpp): the depth this frame's names are tested against
+    bool g_depthThisFrame = false;
+    bool g_loggedCapture = false, g_loggedRefused = false;
+
+    // lexara112.dll, a font mod, draws the client's text through shaders of its own (2026-12-26): the glyphs come from
+    // its atlas pages in s12 to s15, and the client's own atlas in s0 stays blank. It binds them as a batch of text
+    // starts, the client may take them off again, and its hook under ours puts them back at the draw itself, so here
+    // the shaders may be there or not. What holds for the whole batch is its pixel constant c220, whose x is the font
+    // size, set to 0 as the batch ends. Nothing of the mod's is changed: the draw goes on with all it bound.
+    constexpr UINT kFontModControl = 220;
+    struct ShaderCheck { IDirect3DPixelShader9* ps; bool font; };
+    ShaderCheck g_shaderChecks[64] = {};
+    int g_shaderCheckCount = 0;
+
+    bool IsFontModShader(IDirect3DPixelShader9* ps)
+    {
+        for (int i = 0; i < g_shaderCheckCount; ++i)
+            if (g_shaderChecks[i].ps == ps)
+                return g_shaderChecks[i].font;
+        bool font = false;
+        auto dis = reinterpret_cast<PFN_D3DDisassemble>(CompilerProc("D3DDisassemble"));
+        UINT size = 0;
+        if (dis && SUCCEEDED(ps->lpVtbl->GetFunction(ps, nullptr, &size)) && size > 0 && size <= 65536)
+        {
+            std::string code(size, '\0');
+            OgBlob* text = nullptr;
+            if (SUCCEEDED(ps->lpVtbl->GetFunction(ps, &code[0], &size)) &&
+                SUCCEEDED(dis(code.data(), size, 0, nullptr, &text)) && text)
+            {
+                const std::string t(static_cast<const char*>(text->lpVtbl->GetBufferPointer(text)),
+                                    text->lpVtbl->GetBufferSize(text));
+                text->lpVtbl->Release(text);
+                font = t.find("dcl_2d s12") != std::string::npos && t.find("dcl_2d s15") != std::string::npos &&
+                       t.find("c220") != std::string::npos;
+            }
+        }
+        if (font)
+            Log("names: pixel shader %p is the font mod's (lexara112.dll)", ps);
+        if (g_shaderCheckCount == 64)
+            g_shaderCheckCount = 0;   // full: start again
+        g_shaderChecks[g_shaderCheckCount++] = { ps, font };
+        return font;
+    }
 
     struct AtlasCheck
     {
@@ -130,32 +176,37 @@ namespace
 
     bool IsWorldSpaceTextState(IDirect3DDevice9* dev)
     {
-        IDirect3DPixelShader9* ps = nullptr;
-        IDirect3DVertexShader9* vs = nullptr;
-        dev->lpVtbl->GetPixelShader(dev, &ps);
-        dev->lpVtbl->GetVertexShader(dev, &vs);
-        const bool fixedFunc = (ps == nullptr && vs == nullptr);
-        if (ps) ps->lpVtbl->Release(ps);
-        if (vs) vs->lpVtbl->Release(vs);
-        if (!fixedFunc)
-            return false;
-
         DWORD zEnable = 0, zWrite = 0, alphaBlend = 0, srcBlend = 0, dstBlend = 0, lighting = 0, fog = 0, blendOp = 0;
-        dev->lpVtbl->GetRenderState(dev, D3DRS_ZENABLE, &zEnable);
         dev->lpVtbl->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zWrite);
+        if (zWrite)
+            return false;
+        dev->lpVtbl->GetRenderState(dev, D3DRS_ZENABLE, &zEnable);
         dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &alphaBlend);
         dev->lpVtbl->GetRenderState(dev, D3DRS_SRCBLEND, &srcBlend);
         dev->lpVtbl->GetRenderState(dev, D3DRS_DESTBLEND, &dstBlend);
         dev->lpVtbl->GetRenderState(dev, D3DRS_LIGHTING, &lighting);
         dev->lpVtbl->GetRenderState(dev, D3DRS_FOGENABLE, &fog);
 
-        if (!zEnable || zWrite)
-            return false;
         if (FAILED(dev->lpVtbl->GetRenderState(dev, D3DRS_BLENDOP, &blendOp)) || blendOp != D3DBLENDOP_ADD)
             return false;
         if (!alphaBlend || srcBlend != D3DBLEND_SRCALPHA || dstBlend != D3DBLEND_INVSRCALPHA)
             return false;
-        if (lighting || fog)
+
+        IDirect3DPixelShader9* ps = nullptr;
+        IDirect3DVertexShader9* vs = nullptr;
+        dev->lpVtbl->GetPixelShader(dev, &ps);
+        const bool fontMod = ps && IsFontModShader(ps);
+        const bool otherPs = ps && !fontMod;
+        if (ps) ps->lpVtbl->Release(ps);
+        if (otherPs)
+            return false;
+        float control[4] = {};
+        if (SUCCEEDED(dev->lpVtbl->GetPixelShaderConstantF(dev, kFontModControl, control, 1)) &&
+            control[0] >= 1.0f && control[0] < 4096.0f)
+            return true;   // a batch of the font mod's glyphs, whatever is bound at this moment
+        dev->lpVtbl->GetVertexShader(dev, &vs);
+        if (vs) vs->lpVtbl->Release(vs);
+        if (!fontMod && (vs || !zEnable || lighting || fog))
             return false;
 
         IDirect3DBaseTexture9* tex = nullptr;
@@ -175,10 +226,25 @@ void TextProtectionBeginFrame(IDirect3DDevice9* /*dev*/)
 {
     g_clearedThisFrame = false;
     g_hasCapturedText = false;
+    g_depthThisFrame = false;
+    g_textDepth = nullptr;
+}
+
+void TextProtectionForget(IDirect3DPixelShader9* ps)
+{
+    for (int i = 0; i < g_shaderCheckCount; ++i)
+        if (g_shaderChecks[i].ps == ps)
+        {
+            g_shaderChecks[i] = g_shaderChecks[--g_shaderCheckCount];
+            return;
+        }
 }
 
 void TextProtectionReset()
 {
+    g_shaderCheckCount = 0;
+    g_depthThisFrame = false;
+    g_textDepth = nullptr;
     for (auto& entry : g_atlasChecks)
     {
         if (entry.texture)
@@ -232,27 +298,70 @@ bool TextProtectionTryCaptureDraw(IDirect3DDevice9* dev,
     if (FAILED(dev->lpVtbl->GetRenderTarget(dev, 0, &oldRT)) || !oldRT)
         return false;
 
+    // The world's target is the back buffer or, with the game's Full Screen Glow, one of the client's of the same size.
     IDirect3DSurface9* backBuffer = nullptr;
-    D3DSURFACE_DESC desc = {};
+    D3DSURFACE_DESC desc = {}, bbDesc = {};
     D3DVIEWPORT9 viewport = {};
-    const bool ready = SUCCEEDED(dev->lpVtbl->GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)) &&
-        backBuffer == oldRT && SUCCEEDED(oldRT->lpVtbl->GetDesc(oldRT, &desc)) &&
-        desc.MultiSampleType == D3DMULTISAMPLE_NONE && SUCCEEDED(dev->lpVtbl->GetViewport(dev, &viewport));
+    RECT scissor = {};
+    bool ready = SUCCEEDED(dev->lpVtbl->GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)) && backBuffer &&
+        SUCCEEDED(backBuffer->lpVtbl->GetDesc(backBuffer, &bbDesc)) && SUCCEEDED(oldRT->lpVtbl->GetDesc(oldRT, &desc)) &&
+        desc.Width == bbDesc.Width && desc.Height == bbDesc.Height &&
+        SUCCEEDED(dev->lpVtbl->GetViewport(dev, &viewport)) && SUCCEEDED(dev->lpVtbl->GetScissorRect(dev, &scissor));
     if (backBuffer)
         backBuffer->lpVtbl->Release(backBuffer);
-    if (!ready || !EnsureTextTarget(dev, desc) || FAILED(dev->lpVtbl->SetRenderTarget(dev, 0, g_textRT)))
+    // Names are hidden by what stands before them. Our target has one sample a pixel, so with multisampling they are
+    // tested against the world's depth resolved, once a frame at the first name (2026-12-26). A multisampled target of
+    // our own would be 115 MB at 2560 x 1440 and 8x.
+    const bool multisampled = desc.MultiSampleType != D3DMULTISAMPLE_NONE;
+    IDirect3DSurface9* oldDepth = nullptr;
+    if (ready && multisampled)
     {
+        if (!g_depthThisFrame)
+        {
+            g_depthThisFrame = true;
+            g_textDepth = DepthSingleSample(dev);
+        }
+        ready = g_textDepth != nullptr && SUCCEEDED(dev->lpVtbl->GetDepthStencilSurface(dev, &oldDepth)) && oldDepth;
+    }
+    ready = ready && EnsureTextTarget(dev, desc);
+    if (!ready && !g_loggedRefused)
+    {
+        g_loggedRefused = true;
+        Log("names: overhead names stay in the world's picture and take its colours (target %u x %u, multisample %d, "
+            "back buffer %u x %u, depth %s)", desc.Width, desc.Height, static_cast<int>(desc.MultiSampleType),
+            bbDesc.Width, bbDesc.Height, !multisampled ? "as bound" : g_textDepth ? "resolved" : "not resolved");
+    }
+    const auto putBack = [&]
+    {
+        if (oldDepth)
+            dev->lpVtbl->SetDepthStencilSurface(dev, oldDepth);
+        dev->lpVtbl->SetRenderTarget(dev, 0, oldRT);
+        dev->lpVtbl->SetViewport(dev, &viewport);
+        dev->lpVtbl->SetScissorRect(dev, &scissor);
+        if (oldDepth)
+            oldDepth->lpVtbl->Release(oldDepth);
+        oldRT->lpVtbl->Release(oldRT);
+    };
+    if (!ready)
+    {
+        if (oldDepth)
+            oldDepth->lpVtbl->Release(oldDepth);
         oldRT->lpVtbl->Release(oldRT);
         return false;
     }
-
-    if ((!g_clearedThisFrame && FAILED(dev->lpVtbl->Clear(dev, 0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0))) ||
-        FAILED(dev->lpVtbl->SetViewport(dev, &viewport)))
+    if (FAILED(dev->lpVtbl->SetRenderTarget(dev, 0, g_textRT)) ||
+        (oldDepth && FAILED(dev->lpVtbl->SetDepthStencilSurface(dev, g_textDepth))) ||
+        (!g_clearedThisFrame && FAILED(dev->lpVtbl->Clear(dev, 0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0))) ||
+        FAILED(dev->lpVtbl->SetViewport(dev, &viewport)) || FAILED(dev->lpVtbl->SetScissorRect(dev, &scissor)))
     {
-        dev->lpVtbl->SetRenderTarget(dev, 0, oldRT);
-        dev->lpVtbl->SetViewport(dev, &viewport);
-        oldRT->lpVtbl->Release(oldRT);
+        putBack();
         return false;
+    }
+    if (!g_loggedCapture)
+    {
+        g_loggedCapture = true;
+        Log("names: overhead names are kept out of the light, the shade and the colours (%u x %u, multisample %d)",
+            desc.Width, desc.Height, static_cast<int>(desc.MultiSampleType));
     }
     g_clearedThisFrame = true;
 
@@ -300,9 +409,7 @@ bool TextProtectionTryCaptureDraw(IDirect3DDevice9* dev,
     dev->lpVtbl->SetRenderState(dev, D3DRS_SRCBLENDALPHA, oldSrcA);
     dev->lpVtbl->SetRenderState(dev, D3DRS_DESTBLENDALPHA, oldDstA);
     dev->lpVtbl->SetRenderState(dev, D3DRS_BLENDOPALPHA, oldOpA);
-    dev->lpVtbl->SetRenderTarget(dev, 0, oldRT);
-    dev->lpVtbl->SetViewport(dev, &viewport);
-    oldRT->lpVtbl->Release(oldRT);
+    putBack();
 
     if (SUCCEEDED(hr))
     {

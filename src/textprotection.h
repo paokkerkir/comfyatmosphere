@@ -18,6 +18,7 @@ struct TextProtectionHooks
 
 void TextProtectionAttach(const TextProtectionHooks& hooks);
 void TextProtectionBeginFrame(IDirect3DDevice9* dev);
+void TextProtectionForget(IDirect3DPixelShader9* ps);   // a shader has just been made at this address
 void TextProtectionReset();
 
 // Returns true if the current draw call is a world-space text draw and was redirected

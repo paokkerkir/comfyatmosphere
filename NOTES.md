@@ -4368,3 +4368,25 @@ clouds from the table (0.25 let the table's cover win; the owner wants the prese
 factor of the first layer's cover; other layers and rain differ slightly from
 before. An INI with the old switch: on if either is on. A save of Zone Clouds writes the old switch too, or it would
 turn the clouds back on.
+
+## The checker under water, and names with MSAA and the font mod (2026-12-26)
+
+**The checker.** A red and green checker over the whole world, under the UI, just under the surface in Durotar. Under
+water the client's glow pass uses `FFXGlowWave.bls`: s0 is a bump map (red and green), s1 the world, s2 the blur. Our
+copy of `FFXGlow.bls` reads s0 as the world, so the checker is that bump map. `GameGlowSwap` kept what it learnt by the
+shader's address. The client frees its glow shaders at a zone's loading screen (four addresses in one log), and the
+wave shader was made at one of them. In the host, 40 rounds of free and make: 0.25.1 replaced the wave shader in 6 and
+missed the glow in 21, now 0 and 0. `hkCreatePixelShader` and `hkCreateVertexShader` drop an address from every such
+note: `gameglow`, `terrainshade`, `textprotection`, `lamps` and `g_waterPs`. Not a held reference: that would keep the
+client's device alive at a graphics restart.
+
+**The names.** `TextProtectionTryCaptureDraw` refused a multisampled target, any target but the back buffer, and any
+shader. `lexara112.dll` binds its shaders at the start of a batch of text through the device's table; the client may
+take them off again; its inline hook under ours puts them back at the draw. So at our hook the shaders may be there or
+not, and the client's atlas in s0 is blank. What holds for the batch is pixel constant c220, x = the font size, set to
+0 as it ends. That is the test, with the draw's blend and depth state. With MSAA the names go into the same
+single-sample target, against the world's depth resolved at the frame's first name (`DepthSingleSample`): an 8x target
+would be 115 MB at 2560 x 1440. A frame whose passes find no place composites the names at Present, so none is lost.
+Host, 1280 x 720, 8x: 0 pure red pixels of a name before, all 5148 now, in three forms; the name behind a wall hidden.
+
+An old build folder gave a DLL whose effects never started, after `config.h` had changed. Build in a new folder.

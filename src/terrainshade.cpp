@@ -196,6 +196,16 @@ bool TerrainShadeIsTerrain(IDirect3DPixelShader9* ps)
     return false;
 }
 
+void TerrainShadeForget(IDirect3DPixelShader9* ps)
+{
+    for (int i = 0; i < g_seenCount; ++i)
+        if (g_seen[i].ps == ps)
+        {
+            g_seen[i] = g_seen[--g_seenCount];
+            return;
+        }
+}
+
 void TerrainShadeReset()
 {
     for (int i = 0; i < 5; ++i)

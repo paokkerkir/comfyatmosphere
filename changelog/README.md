@@ -5,6 +5,7 @@ controls it adds. The reasoning and the measurements are in `NOTES.md`, one sect
 
 ## 2026-12-26
 
+- [0.25.2 release notes](2026-12-26-release-0.25.2.md): the checker under water, and overhead names with MSAA and lexara112.dll.
 - [0.25.1 release notes](2026-12-26-release-0.25.1.md): cloud presets go before the zone table.
 - [0.25 release notes](2026-12-26-release-0.25.md): the water that disappeared at some angles, and one set of zone clouds.
 - [0.24 release notes](2026-12-26-release-0.24.md): water, waves and clouds by zone, one shared wind, and a zone editor in the addon.

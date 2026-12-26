@@ -512,6 +512,10 @@ namespace
     SetRSFn         g_oSetRS         = nullptr;
     SetVSFn         g_oSetVS         = nullptr;
     SetPSFn         g_oSetPS         = nullptr;
+    using CreateVSFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const DWORD*, IDirect3DVertexShader9**);
+    using CreatePSFn = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const DWORD*, IDirect3DPixelShader9**);
+    CreateVSFn      g_oCreateVS      = nullptr;
+    CreatePSFn      g_oCreatePS      = nullptr;
     DrawPrimFn      g_oDrawPrim      = nullptr;
     DrawIdxPrimFn   g_oDrawIdxPrim   = nullptr;
     bool               g_hookTiming = false;   // BenchTiming(), read once a frame at BeginScene (HookTimer)
@@ -1477,7 +1481,6 @@ namespace
             return PresentFrame(dev, src, dst, wnd, dirty);
         }
         TimeScanTick();
-        TextProtectionBeginFrame(dev);
         TimeApply("Present");
         StartupFrame(g_raysDone || g_raysArmed || g_worldEnded);   // the start-up measurement (2026-10-06)
         // Between captures, so the pass's own draws and state changes never show up in a probe.
@@ -1495,6 +1498,7 @@ namespace
         if (g_raysArmed)
             FireRays(dev, "at Present (no UI draw followed)");
         g_inPass = true;
+        TextProtectionComposite(dev);              // the names, if our passes found no place this frame: never lost
         if (g_cfg.rays.placement == 1)             // over the finished frame, UI included
         {
             BenchSectionBegin(dev, kBenchRays);
@@ -1506,6 +1510,7 @@ namespace
             RaysPresent(dev, g_inWorld);                      // ends the frame for the rays
         }
         g_inPass = false;
+        TextProtectionBeginFrame(dev);
         g_raysArmed = false;
         g_raysDone  = false;
         g_volumePending = false;     // the rays never armed: no place before the UI was found this frame
@@ -1859,6 +1864,31 @@ namespace
                 sh = GameGlowSwap(dev, sh, GameGlowScale());
         }
         return g_oSetPS(dev, sh);
+    }
+
+    // What was learnt about a shader is kept by its address, and an address freed is given to the next shader made
+    // (2026-12-26): what was known of the old one is dropped here (gameglow.cpp, GameGlowForget).
+    HRESULT STDMETHODCALLTYPE hkCreatePixelShader(IDirect3DDevice9* dev, const DWORD* code, IDirect3DPixelShader9** out)
+    {
+        const HRESULT hr = g_oCreatePS(dev, code, out);
+        if (SUCCEEDED(hr) && out && *out)
+        {
+            GameGlowForget(*out);
+            TerrainShadeForget(*out);
+            TextProtectionForget(*out);
+            g_waterPs.erase(*out);
+            if (g_psClient == *out)
+                g_psClient = nullptr;
+        }
+        return hr;
+    }
+
+    HRESULT STDMETHODCALLTYPE hkCreateVertexShader(IDirect3DDevice9* dev, const DWORD* code, IDirect3DVertexShader9** out)
+    {
+        const HRESULT hr = g_oCreateVS(dev, code, out);
+        if (SUCCEEDED(hr) && out && *out)
+            LampsForgetShader(*out);
+        return hr;
     }
 
     HRESULT STDMETHODCALLTYPE hkSetVertexShader(IDirect3DDevice9* dev, IDirect3DVertexShader9* sh)
@@ -3836,6 +3866,8 @@ namespace
             HookSlot(reinterpret_cast<void**>(&v->StretchRect),            &hkStretchRect,            reinterpret_cast<void**>(&g_oStretchRect))   &&
             HookSlot(reinterpret_cast<void**>(&v->SetVertexShader),        &hkSetVertexShader,        reinterpret_cast<void**>(&g_oSetVS))         &&
             HookSlot(reinterpret_cast<void**>(&v->SetPixelShader),         &hkSetPixelShader,         reinterpret_cast<void**>(&g_oSetPS))         &&
+            HookSlot(reinterpret_cast<void**>(&v->CreateVertexShader),     &hkCreateVertexShader,     reinterpret_cast<void**>(&g_oCreateVS))      &&
+            HookSlot(reinterpret_cast<void**>(&v->CreatePixelShader),      &hkCreatePixelShader,      reinterpret_cast<void**>(&g_oCreatePS))      &&
             HookSlot(reinterpret_cast<void**>(&v->SetVertexShaderConstantF), &hkSetVertexShaderConstantF, reinterpret_cast<void**>(&g_oSetVSConstF)) &&
             HookSlot(reinterpret_cast<void**>(&v->SetLight),               &hkSetLight,               reinterpret_cast<void**>(&g_oSetLight))      &&
             HookSlot(reinterpret_cast<void**>(&v->LightEnable),            &hkLightEnable,            reinterpret_cast<void**>(&g_oLightEnable))   &&

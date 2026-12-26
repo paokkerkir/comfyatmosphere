@@ -1739,6 +1739,11 @@ void LampsFrameEnd()
     ClearWindow();
 }
 
+void LampsForgetShader(IDirect3DVertexShader9* vs)
+{
+    g_shaders.erase(vs);
+}
+
 void LampsReset()
 {
     if (g_active)

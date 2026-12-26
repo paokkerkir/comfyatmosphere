@@ -360,6 +360,27 @@ HRESULT DepthResolveMSAA(IDirect3DDevice9* dev, IDirect3DSurface9* source,
     return hr;
 }
 
+IDirect3DSurface9* DepthSingleSample(IDirect3DDevice9* dev)
+{
+    IDirect3DSurface9* cur = nullptr;
+    if (FAILED(dev->lpVtbl->GetDepthStencilSurface(dev, &cur)) || !cur)
+        return nullptr;
+    IDirect3DSurface9* out = nullptr;
+    for (int i = 0; i < g_swapCount && !out; ++i)
+    {
+        Swap& s = g_swaps[i];
+        if (s.Bound() != cur)
+            continue;
+        if (!s.msaa)
+            out = s.surf;
+        else if (s.resolveFailures < 2 && SUCCEEDED(DepthResolveMSAA(dev, s.msaa, s.tex, s.surf)))
+            out = s.surf;
+        break;
+    }
+    cur->lpVtbl->Release(cur);
+    return out;
+}
+
 void DepthWorldEnded(IDirect3DDevice9* dev, bool resolve)
 {
     g_worldTex = nullptr;
