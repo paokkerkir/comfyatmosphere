@@ -1326,7 +1326,7 @@ local ENTRIES = {
 	{
 		-- [spells] enabled: opt-in dynamic point lights for spells, casts, totems and auras.
 		name = "COMFYATMOSPHERE_SPELLS",
-		desc = "Spells, channeled casts, totems and auras cast dynamic coloured light into the air and onto nearby surfaces. Default OFF. Active Auras is opt-in.",
+		desc = "Spells, channeled casts, totems and auras cast dynamic coloured light into the air and onto nearby surfaces.",
 		type = "checkbutton",
 		cvar = "comfySpells",
 	},
@@ -1426,14 +1426,14 @@ local ENTRIES = {
 	},
 	{
 		name = "COMFYATMOSPHERE_SPELL_WEAPON_ENCHANTS",
-		desc = "Emit subtle colored light from enchanted player weapons (Fiery Weapon, Icy Chill, Crusader, Lifestealing, etc.). Default OFF.",
+		desc = "Emit subtle colored light from enchanted player weapons (Fiery Weapon, Icy Chill, Crusader, Lifestealing, etc.).",
 		type = "checkbutton",
 		cvar = "comfySpellWeaponEnchants",
 		dependency = { "comfySpells", "1" },
 	},
 	{
 		name = "COMFYATMOSPHERE_SPELL_GROUND_AOE",
-		desc = "Emit colored ground light from persistent AoE spell objects (Consecration, Rain of Fire, Flamestrike, Blizzard). Default OFF.",
+		desc = "Emit colored ground light from persistent AoE spell objects (Consecration, Rain of Fire, Flamestrike, Blizzard).",
 		type = "checkbutton",
 		cvar = "comfySpellGroundAoe",
 		dependency = { "comfySpells", "1" },

@@ -3744,6 +3744,7 @@ namespace
                 // The foam (water.cpp): the depth under the water is copied before the first draw, and the foam
                 // drawn over each chunk after the client's.
                 const unsigned long long w0 = g_hookTiming ? __rdtsc() : 0;
+                TextProtectionWaterBegan();
                 g_inPass = true;
                 WaterBeforeDraw(dev, chunk);
                 g_inPass = false;

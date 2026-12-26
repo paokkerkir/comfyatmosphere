@@ -18,6 +18,7 @@ struct TextProtectionHooks
 
 void TextProtectionAttach(const TextProtectionHooks& hooks);
 void TextProtectionBeginFrame(IDirect3DDevice9* dev);
+void TextProtectionWaterBegan();                        // the frame's water is about to be drawn: names come in two pictures from here on
 void TextProtectionForget(IDirect3DPixelShader9* ps);   // a shader has just been made at this address
 void TextProtectionReset();
 

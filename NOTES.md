@@ -4390,3 +4390,22 @@ would be 115 MB at 2560 x 1440. A frame whose passes find no place composites th
 Host, 1280 x 720, 8x: 0 pure red pixels of a name before, all 5148 now, in three forms; the name behind a wall hidden.
 
 An old build folder gave a DLL whose effects never started, after `config.h` had changed. Build in a new folder.
+
+**0.25.2 kept no unit's name** (2026-12-26, seen in game). The client's 3D text (0x5C8B70) sets depth test 1, depth write
+1 and an alpha test with reference 1; its floating numbers (0x6C8820) write no depth. `IsWorldSpaceTextState` refused
+every draw that writes depth, and the host drew its names without, so the test passed and the log's "names are kept" line
+came from the numbers. A name under water was grey-teal: drawn before the water, its letters in the depth buffer. Depth
+writes are no longer looked at. A captured name writes depth only into the resolved copy (MSAA), never into the world's
+own. Host mode `unitnames`.
+
+**Names under the water are dimmed** (2026-12-26). The client draws a name as a callback of the unit's model (0x710DB0,
+drawn at 0x70D99A), in the list of the model's side of the water (0x70832D): before the water when the model stands under
+the surface. So drawing order does not tell where the name is: a wading unit's name comes before the water and lies over
+it. Names drawn before the water also go into a depth buffer of their own (`g_nameDepth`), and the composite dims a letter
+where the world's depth at its end is nearer: half the brightness, 0.85 of the cover, after screenshots with the effects
+off (red 131, 53, 29; yellow 135, 107, 39). It needs a water that writes depth: our surface, or the game's with
+`[depth] waterDepth` and the volumetric light. `unitnames <msaa> <place>`: 0 under, 1 wading, 2 above, 3 dry land.
+
+**The shipped defaults (2026-12-26)** are the owner's, read from the client: `comfyatmos.ini` with `Config.wtf`'s moved
+sliders over it, since the client keeps those there and they win. The built-in values in `config.h` were left as they
+were, so an older INI without `[spells]`, `[zones]` or `[wind]` does not turn them on by an upgrade.

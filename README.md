@@ -1,14 +1,14 @@
-# ComfyAtmosphere 0.25.2 for WoW 1.12.1
+# ComfyAtmosphere 0.25.3 for WoW 1.12.1
 
 ComfyAtmosphere adds volumetric light, fog, sun rays, real-time shadows, ambient occlusion, lamp glow, animated grass, weather, clouds and water to the 32-bit World of Warcraft client. The DLL renders the effects. The companion addon provides the settings window, presets and chat commands.
 
-**Release 0.25.2 · 26 December 2026**  
+**Release 0.25.3 · 26 December 2026**  
 This branch targets OctoWoW build 5875 with VanillaFixes and Direct3D 9 through DXVK. It includes [Ildourol's changes through 24 December](https://github.com/Ildourol/comfyatmosphere/commits/dev), local NVIDIA MSAA and renderer changes alongside upstream [Darker Nights](https://github.com/aloofbit/comfyatmosphere/commit/40f4ece8082ac1adb01e07822f47da219e9bc65e) and [indoor shadow and preset fixes](https://github.com/aloofbit/comfyatmosphere/commit/5ef054800b640e62b7f5748233826cbd42b660a9). Upstream release downloads may differ from this build.
 
 > **Live graphics changes**  
 > 0.23 fixes the crash that could close WoW when a setting restarted graphics during play, such as MSAA. The fix passed a standalone test with the real DLL, DXVK and RivaTuner's overlay. It is not yet confirmed in game.
 
-[0.25.2 release notes](RELEASE.md)
+[0.25.3 release notes](RELEASE.md)
 
 [![Lamp lighting in Duskwood](media/lamps-night.gif)](media/lamps-night.mp4)
 
@@ -50,7 +50,7 @@ Objects standing in deep water stay dry above the still waterline, and so do flo
 
 ## Zones and wind
 
-The **Zones** page in `/atmos` has these. Only Zone Clouds is on as shipped:
+The **Zones** page in `/atmos` has these. All of them are on as shipped:
 
 | Control | What it does |
 | --- | --- |
@@ -65,7 +65,7 @@ These features and their values come from another mod and were made for a differ
 
 ## Release defaults
 
-The supplied INI starts on server time. Lamp glow is 10 out of 100. Water brightness is 90%, clarity 100%, sky reflection 30%, foam 40%, wet sand 40%, zone saturation 40% and edge width 1.5 yards. Existing saved controls can override these defaults. Hardware MSAA remains a client setting.
+The supplied INI starts on server time. Lamp glow is 10 out of 100. Water brightness is 90%, clarity 100%, sky reflection 30%, foam 40%, wet sand 40%, zone saturation 40% and edge width 1.5 yards. Volumetric light, shadows (4096) and SMAA are on High. Spell lights are on at High quality, 8 lights and intensity 45, with auras, weapon enchants and ground effects. Zone Water, Zone Waves, Zone Clouds and Shared Wind are on. For more frames, turn off Spell Lights first, or pick a lower preset. Existing saved controls can override these defaults. Hardware MSAA remains a client setting.
 
 ### Ambient occlusion
 

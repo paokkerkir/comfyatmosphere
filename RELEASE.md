@@ -1,30 +1,36 @@
-# ComfyAtmosphere 0.25.2
+# ComfyAtmosphere 0.25.3
 
 26 December 2026 · WoW 1.12.1 (5875) · Windows x86
 
-Fixes a red and green checker over the whole screen under water, and overhead names that took the colour of the light and the shade. Install the DLL and the addon together.
+Units' names keep the game's own colours, also under the water. This completes the fix of 0.25.2, which did not work for them. Install the DLL and the addon together.
 
-> **How this was checked**: both faults were reproduced with 0.25.1 in a standalone Direct3D 9 program that loads the real DLL with DXVK 3.2.1-1-gplasync on an RTX 4080, and are gone with this version. Neither fix has been confirmed inside WoW yet.
+> **How this was checked**: the fault was reproduced with 0.25.2 in a standalone Direct3D 9 program that loads the real DLL with DXVK 3.2.1-1-gplasync on an RTX 4080, and is gone with this version. It has not been confirmed inside WoW yet. The checker under water, fixed in 0.25.2, is confirmed in game.
 
-## The checker under water
+## Names
 
-With the game's Full Screen Glow on, the game draws the picture under water through another shader, which bends it with a bump map. The game also frees and makes its shaders again at zone changes, and a new shader can get the address of an old one. This mod remembered shaders by address, so it could take the under water shader for the glow and draw the bump map over the whole screen. It now forgets an address as soon as a new shader is made there.
+0.25.2 recognised the floating numbers of a fight, but no unit's name: the game draws names with depth writing on, and 0.25.2 skipped every such draw. The names stayed in the picture, took the colour of the light and the shade, and under water turned grey, since the water took the letters for things standing in it.
 
-The same mistake could turn Game Glow off after a zone change until a restart. That is fixed too.
+Names now stay clean in any colour, with or without multisampling, with the game's fonts or those of `lexara112.dll`. `lexara112.dll` itself is not changed.
 
-## Overhead names
+A name under the water is darker, about as much as the game's own water makes it, and keeps its hue. A name above the surface keeps its full brightness, also where there is water behind it and when its owner is wading or swimming.
 
-Names drawn in the world without a nameplate keep the game's own colours. Until now this worked only without multisampling and only with the game's own fonts. It now works:
+`preserveNameColor = 0` under `[sky]` turns all of this off.
 
-- with multisampling (MSAA) at any level
-- with the fonts of `lexara112.dll`, which stays as it is: nothing of it is changed or replaced
-- with Full Screen Glow on or off
+**Known limit**: names under the water are not darkened when neither our water surface nor the volumetric light is on.
 
-Names are still hidden by what stands in front of them. Other text the game draws in the world the same way is kept clean too. `preserveNameColor = 0` under `[sky]` turns this off.
+## New defaults
+
+The supplied `comfyatmos.ini` now carries the maintainer's settings:
+
+- Volumetric light on High, shadow maps at 4096 (was 2048), SMAA on High (was FXAA on Medium).
+- Spell lights on, at High quality with 8 lights and intensity 45, with auras, air glow, weapon enchants and ground effects (was off).
+- Zone Water, Zone Waves and Shared Wind on (were off), and slightly lower waves in Durotar.
+
+These look better and cost more frames than before. If you need them back, turn off Spell Lights first, or pick a lower preset in `/atmos`. An INI you already have is not changed.
 
 ## Installation
 
 1. Close WoW and back up your INI.
 2. Place `comfyatmos.dll` beside `WoW.exe` and load it through `dlls.txt` with VanillaFixes or Turtle WoW's built-in loader.
-3. Keep your existing `comfyatmos.ini`. There are no new settings.
+3. Keep your existing `comfyatmos.ini`, or use the supplied one for the new defaults.
 4. Copy the matching `Interface/AddOns/ComfyAtmosphere` folder and open `/atmos` in game.
