@@ -74,6 +74,8 @@ struct ClientSettings
     DWORD mapNameAddr    = 0x00C961A0;  // the current map's folder name, for mapterrain.cpp
     DWORD areaIdAddr     = 0x00B71EA8;  // current AreaId (zone/sub-zone, WoW-Clouds)
     DWORD weatherMgrAddr = 0x00C6326C;  // CMapWeather pointer (+0x20 pulse, +0x28 rain, +0x2C snow, +0x30 sand)
+    DWORD eyeLiquidAddr  = 0x00C7F288;  // the liquid the camera is in (15 none; the low two bits: 0 water, 1 the sea, 2 lava, 3 slime)
+    DWORD eyeDepthAddr   = 0x00C7BC60;  // float, how far under its surface, yards
 };
 
 // Sun rays and volumetric light at night (sun.cpp, NightScale). The client draws its night sky light with
@@ -707,9 +709,13 @@ struct WaterSettings
     float wetSand   = 0.45f;     // 0..1: how much darker the sand is where the water reaches (Wet Sand)
     float wetSandReach = 250.0f; // yards: the wet sand fades out over the second half of this distance from the
                                  // camera (Wet Sand Distance, 2026-10-13)
-    int   style     = 1;         // 0 the painted water, 1 the natural sea (Water Style, 2026-12-27): waves of four sizes from
+    bool  natural   = true;      // the natural sea, not the painted water (Natural Water, 2026-12-27): waves of four sizes from
                                  // one spectrum, the sky over rough water, a long soft glint
     bool  realRipples = true;    // the ripples and wakes worked out as waves (Real Ripples); the natural sea always
+    bool  underwater = true;     // the view from under the water (Underwater Look): what the water takes of the light, its
+                                 // surface from below, the sun's lines and shafts. underwater.cpp
+    float underwaterStrength = 1.0f;   // 0..2: how thick the water is to look through (Underwater Haze)
+    float underwaterCaustics = 1.0f;   // 0..2: the sun's lines on the bed and its shafts (Underwater Sunlight)
     // The surface (2026-10-02): the water drawn by us in place of the game's: its colour by the real depth, the
     // sky in it, the sun's glint, small waves, whitecaps far out.
     float surface   = 1.0f;      // 0..1: how much of our water is drawn over the game's (0 = the game's alone)
@@ -980,7 +986,10 @@ struct DaylightSettings
     X(CloudShade,     land.shade,           "land",    "cloudShade", "Cloud Shadows") \
     X(FarHaze,        land.haze,            "land",    "haze",    "Far Haze") \
     X(WetGround,      land.wet,             "land",    "wet",     "Wet Ground") \
-    X(Daylight,       daylight.enabled,     "daylight", "enabled", "Daylight Indoors")
+    X(Daylight,       daylight.enabled,     "daylight", "enabled", "Daylight Indoors") \
+    X(NaturalWater,   water.natural,        "water",   "natural", "Natural Water") \
+    X(RealRipples,    water.realRipples,    "water",   "realRipples", "Real Ripples") \
+    X(Underwater,     water.underwater,     "water",   "underwater", "Underwater Look")
 #define NATURE_PERCENTS(X) \
     X(ClimateStrength, climate.strength,    "climate", "strength",      "Climate Strength",     0.0f, 2.0f) \
     X(ZoneGradeStrength, zones.gradeStrength, "zones", "gradeStrength", "Zone Colors Strength", 0.0f, 1.5f) \
@@ -991,7 +1000,9 @@ struct DaylightSettings
     X(Wetness,        land.wetStrength,     "land",    "wetStrength",   "Wetness",              0.0f, 1.5f) \
     X(Puddles,        land.puddles,         "land",    "puddles",       "Puddles",              0.0f, 1.0f) \
     X(WetLights,      land.wetLights,       "land",    "reflections",   "Wet Reflections",      0.0f, 3.0f) \
-    X(DaylightStrength, daylight.strength,  "daylight", "strength",     "Daylight Strength",    0.0f, 2.0f)
+    X(DaylightStrength, daylight.strength,  "daylight", "strength",     "Daylight Strength",    0.0f, 2.0f) \
+    X(UnderwaterStrength, water.underwaterStrength, "water", "underwaterStrength", "Underwater Haze", 0.0f, 2.0f) \
+    X(UnderwaterCaustics, water.underwaterCaustics, "water", "underwaterCaustics", "Underwater Sunlight", 0.0f, 2.0f)
 
 struct Settings
 {

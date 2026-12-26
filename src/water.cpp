@@ -2361,7 +2361,7 @@ float4 main(float2 vpos : VPOS) : COLOR
     void ChooseForm(IDirect3DDevice9* dev)
     {
         const WaterSettings& w = g_cfg.water;
-        g_waves = w.style == 1 ? WaterWaveTexture(dev) : nullptr;
+        g_waves = w.natural ? WaterWaveTexture(dev) : nullptr;
         int want = g_waves ? 2 : w.realRipples ? 1 : 0;
         if (want)
         {

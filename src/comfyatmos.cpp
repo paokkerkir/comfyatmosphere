@@ -33,6 +33,7 @@
 #include "zones.h"
 #include "foliage.h"
 #include "daylight.h"
+#include "underwater.h"
 #include "land.h"
 #include "cvars.h"
 #include "report.h"
@@ -810,7 +811,7 @@ namespace
         }
         BenchSectionBegin(dev, kBenchMask);
         BodyMarkWorldEnded(dev);               // the body mask, from the stencil, before anything is rebound
-        DepthWorldEnded(dev, VolumeActive() || SpellsRenderable() || LandActive() || DaylightActive());   // a multisampled depth buffer is resolved only for the pass
+        DepthWorldEnded(dev, VolumeActive() || SpellsRenderable() || LandActive() || DaylightActive() || UnderwaterActive());   // a multisampled depth buffer is resolved only for the pass
         BenchSectionEnd(dev, kBenchMask, true);
         if (VolumeLightActive())     // the map costs more than the light does; it is only for the light
         {
@@ -821,7 +822,7 @@ namespace
         }
         else
         {
-            if (VolumeActive() || SpellsRenderable() || LandActive() || DaylightActive())      // the fog or spells alone: the world camera, and no map
+            if (VolumeActive() || SpellsRenderable() || LandActive() || DaylightActive() || UnderwaterActive())      // the fog or spells alone: the world camera, and no map
             {
                 ShadowVotesEnded();
                 g_volumePending = true;
@@ -896,7 +897,8 @@ namespace
             BenchSectionBegin(dev, kBenchVolume);
             if (!shadowDebug)
             {
-                LandDraw(dev);       // the shade, the wet and the haze, under the fog
+                if (!UnderwaterActive())
+                    LandDraw(dev);   // the shade, the wet and the haze, under the fog
                 DaylightDraw(dev);   // the rooms' daylight
             }
             const bool drawn = !shadowDebug && VolumeDraw(dev);
@@ -904,6 +906,8 @@ namespace
             // The fog around lamps, which reads the same depth and camera, and draws at night too.
             BenchSectionBegin(dev, kBenchLamps);
             const bool lamps = !shadowDebug && LampGlowDraw(dev);
+            if (!shadowDebug)
+                UnderwaterDraw(dev);   // over all of the light in the water
             BenchSectionEnd(dev, kBenchLamps, lamps);
         }
         BenchSectionBegin(dev, kBenchRays);
@@ -1240,6 +1244,7 @@ namespace
         FoliageReset();
         LandReset();
         DaylightReset();
+        UnderwaterReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainRelease();
@@ -1450,6 +1455,7 @@ namespace
         FoliageReset();
         LandReset();
         DaylightReset();
+        UnderwaterReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainDetach();
@@ -1718,6 +1724,7 @@ namespace
             FoliageProbe();
             LandProbe();
             DaylightProbe();
+            UnderwaterProbe();
             GrassProbe();
             LightsProbe();
             WeatherProbe();
