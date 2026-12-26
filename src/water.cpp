@@ -53,6 +53,7 @@
 #include "sun.h"
 #include "sunshadows.h"
 #include "water.h"
+#include "waterfield.h"
 #include "lights.h"
 #include "shadercache.h"
 
@@ -397,6 +398,65 @@ float4 SsrTrace(float3 p0, float3 r, float cosv)
 )HLSL"
     // Split: MSVC takes no string literal longer than 16 KB (C2026).
     R"HLSL(
+#if defined(WATER_SEA) || defined(WATER_RIPPLES)
+// The sea's waves and the bodies' ripples as textures (waterfield.cpp, 2026-12-27).
+sampler3D sWaves : register(s8);    // slope x, slope y, their square, how sharp the crest; across, along, time
+sampler2D sRipple : register(s7);   // the height now, a step before, the churned water
+float4 gWvT  : register(c105);      // the moment in each of the four sizes' loops
+float4 gWvS  : register(c106);      // 1 / each size, yards
+float4 gWvA  : register(c107);      // where the camera lies in the first two (xy, zw)
+float4 gWvB  : register(c108);      // and in the last two
+float4 gRipW : register(c109);      // where it lies in the ripples' window; 1 / its width; one point of it
+float4 gRipK : register(c110);      // how far from the last step to the next; 1 while there are any
+#endif
+#ifdef WATER_SEA
+// The four sizes together: the slope (xy), how rough the waves smaller than the pixel are (z: the slope's variance), and
+// how sharp the crest (w). deep: the water's depth, for in the shallows the long waves lie down. fp: log2 of the yards a
+// pixel covers.
+float4 Sea(float2 rel, float deep, float fp)
+{
+    const float2 way[4] = { float2(0.7071, 0.7071), float2(0.9724, 0.2332), float2(0.2817, 0.9595), float2(0.8048, 0.5936) };
+    const float  tall[4] = { 0.070, 0.082, 0.085, 0.075 };
+    const float2 at[4] = { gWvA.xy, gWvA.zw, gWvB.xy, gWvB.zw };
+    const float  inv[4] = { gWvS.x, gWvS.y, gWvS.z, gWvS.w };
+    const float  now[4] = { gWvT.x, gWvT.y, gWvT.z, gWvT.w };
+    float4 o = 0.0;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        const float2 a = way[i], b = float2(-way[i].y, way[i].x);
+        const float2 p = float2(dot(rel, a), dot(rel, b)) * inv[i] + at[i];
+        const float4 m = tex3Dlod(sWaves, float4(p, now[i], max(fp + log2(inv[i] * 128.0), 0.0)));
+        const float  k = tall[i] * lerp(0.3, 1.0, saturate(deep * inv[i] * 8.0));
+        o.xy += (a * m.x + b * m.y) * k;
+        o.z  += max(m.z - dot(m.xy, m.xy), 0.0) * k * k;
+        o.w  += m.w * (i < 2 ? 0.7 : 0.2);
+    }
+    return o;
+}
+#endif
+#ifdef WATER_RIPPLES
+float RippleAt(float2 p)
+{
+    const float2 h = tex2Dlod(sRipple, float4(p, 0, 0)).xy;
+    return lerp(h.y, h.x, gRipK.x);
+}
+// The slope the ripples give the water here (xy) and the churned water (z).
+float3 Ripples(float2 rel)
+{
+    const float2 p = gRipW.xy + rel * gRipW.z;
+    const float2 in2 = min(p, 1.0 - p) * 12.0;
+    const float  k = saturate(min(in2.x, in2.y)) * gRipK.y;
+    float3 o = 0.0;
+    [branch] if (k > 0.0)
+    {
+        const float  e = gRipW.w;
+        const float2 g = 0.5 * float2(RippleAt(p + float2(e, 0)) - RippleAt(p - float2(e, 0)),
+                                      RippleAt(p + float2(0, e)) - RippleAt(p - float2(0, e)));
+        o = float3(g / sqrt((1.0 + g.x * g.x) * (1.0 + g.y * g.y)), tex2Dlod(sRipple, float4(p, 0, 0)).z) * k;
+    }
+    return o;
+}
+#endif
 // Hashes without sin (Dave Hoskins): sin of a large argument loses its precision on a GPU.
 float Hash1(float2 i)
 {
@@ -721,6 +781,14 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     float2 wakeSlope = 0.0;
     float  wakeFoam  = 0.0;
     float  part      = 0.0;   // the drawn foam parted along a path through it: 1 clear (2026-10-05, the owner)
+#ifdef WATER_RIPPLES
+    [branch] if (gRipK.y > 0.0 && keep >= 0.0 && !onBody)
+    {
+        const float3 rp = Ripples(rel.xy);
+        wakeSlope = rp.xy * 0.42;
+        wakeFoam  = min(rp.z * gBright.y * 2.4, 1.0);
+    }
+#else
     // Not on a pixel this draw drops (2026-10-11): the sand part ran it over all the open water.
     const int trails = keep >= 0.0 ? (int)gWake.x : 0;
     [loop] for (int wi = 0; wi < trails; ++wi)
@@ -789,6 +857,7 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
                                              : arm * 0.5 * life + churn * 0.65);
         }
     }
+#endif
     wakeSlope *= gWake.y;
     // Rain on the water (2026-10-05, the owner): small rings, each cell of a grid its own place and moment, at two
     // sizes, the more cells firing the harder it rains. As light only, into the wake's slope, so the glint and the
@@ -1064,6 +1133,7 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     // no ring near it and skips the loop. Most of the water on the screen lies past it.
     const float ringN = fmod(gReach.w, 32.0), ringFar = floor(gReach.w / 32.0);
     const int   rings = dot(rel.xy, rel.xy) < ringFar * ringFar ? (int)(ringN + 0.5) : 0;
+#ifndef WATER_RIPPLES
     [loop] for (int i = 0; i < rings; ++i)
     {
         float4 g   = gRing[i];
@@ -1128,6 +1198,7 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
         }
         }
     }
+#endif
     // The soft noise: the ripples, the lip and the shore waves' phase use it. Read only where one of them can show
     // (2026-10-11, the frame rate: with the lip's cell edges it was a third of the water's cost on the open sea).
     // The lip: on the water (depth -0.4 to 0.3) near the ground the line of sight meets, and never with the swash
@@ -1291,7 +1362,11 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     float2 alongW = float2(dot(A3, float2(0.7071, 0.7071)) * 0.45, dot(A3, float2(-0.7071, 0.7071)));
     [branch] if (gFD.w > 0.0)
     {
+#ifdef WATER_SEA
+        float  crestO = smoothstep(1.1, 2.6, Sea(rel.xy, max(depth, 0.0), log2(max(ypp, 0.05))).w * gSky.w);
+#else
         float  crestO = smoothstep(0.62, 0.92, Swell(A3, gScr.z, gWave.x));
+#endif
         float  windy  = smoothstep(0.35, 0.75, ValueNoise(A3 * 0.025 + float2(t * 0.02, t * 0.015)));
         float  want   = crestO * windy * saturate(depth - 1.5) * saturate(gFD.w * 2.0);
         // Its shapes only where there is foam to cut, within 90 yards: past it their share stands in (2026-10-11).
@@ -1384,8 +1459,16 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     R"HLSL(
     float3 dir = rel / max(dist, 1e-3);
     // The waves calm with distance, each train by its length: far out a pixel covers many short ones.
+#ifdef WATER_SEA
+    // A pixel covers more along the line of sight than across it: a level nearer the longer side, or the sea boils far off.
+    float4 sea = Sea(rel.xy, max(depth, 0.0), lerp(log2(max(ypp, 1e-4)), log2(max(dist * gScr.y, 1e-4)), 0.3));
+    sea.xyw *= gSky.w;
+    sea.z *= gSky.w * gSky.w;
+    float3 N   = normalize(float3(-(sea.xy + swS + shoreSlope + ringSlope * gReach.y * 2.5 + wakeSlope), 1.0));
+#else
     float3 N   = WaveNormal(rel.xy + gCam.xy, t, gSky.w,
                             swS + shoreSlope + ringSlope * gReach.y * 2.5 + wakeSlope, dist);
+#endif
     // What lies under, bent by the waves; not where that would take something in front of the water.
     float2 ruv = uv + N.xy * (gAbs.w * saturate(depth) / max(dist, 2.0)) * float2(1.0, -1.0);
     float  rr  = tex2Dlod(sUnder, float4(ruv, 0, 0)).r;
@@ -1419,6 +1502,19 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     // water, its texture was lost, and it showed as one flat patch of the deep colour, paler than the sea round it.
     path = onBody ? max(path + 4.0 * gSw2.z * min(path, 1.0), gSw2.z) : path;   // Underwater Cover: 0.5 = x3 up to a yard, half a yard at least
     float3 T    = exp(-gAbs.rgb * path);
+#ifdef WATER_SEA
+    // In linear light: the bed through the water, and the light the water itself sends back, more where a crest is thin
+    // and the sun stands behind it.
+    T = T * T;
+    const float3 deepL = pow(gDeep.rgb * min(gBright.x * 1.43, 2.0), 2.2);
+    const float  thin = pow(saturate(dot(dir.xy, gSun.xy) * 0.5 + 0.5), 4.0) * saturate(0.35 + 0.35 * sea.w) * gSun.w;
+    // The bed leans to the water's hue at its own brightness, as in the painted water: orange sand has no blue to keep, and
+    // turned olive.
+    bed = pow(bed, 2.2);
+    const float3 lumL = float3(0.2126, 0.7152, 0.0722);
+    bed = lerp(bed, dot(bed, lumL) * deepL / max(dot(deepL, lumL), 1e-4), 0.45 + 0.4 * (1.0 - exp(-1.5 * path)));
+    float3 body = bed * T + (1.0 - T) * deepL * (1.0 + 1.2 * thin * gSunC.rgb);
+#else
     // Seen through it, the bed takes the water's hue, keeping its own brightness, more with every yard of water.
     // Filtering alone could not do it: orange sand has hardly any blue to keep, and under blue water it turned
     // olive green whatever the colour was set to (2026-10-02).
@@ -1428,12 +1524,22 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     // (2026-10-02: clear at the edge, sandy water came between the blue and the line).
     bed = lerp(bed, lum * tint, 0.7 + 0.2 * (1.0 - exp(-2.5 * path)));
     float3 body = bed * T + gDeep.rgb * (1.0 - T);
+#endif
     // The sky in it: more at a glancing look (Fresnel). The horizon is the game's fog colour.
     // The waves' facing leaned with the water's plane: -dot(N + Np - up, dir), with dot(Np, dir) = relN / dist.
     float  cosv = saturate(-dot(N, dir) + (rel.z - relN) / dist);
     // At most 0.6: with the full 0.98 a low camera saw the far sea as the pale horizon alone, the colour of the
     // sand (2026-10-02). The game's own water keeps its colour to the horizon.
+#ifdef WATER_SEA
+    // How much is mirrored: the sky over waves of this roughness, from Karis's fit (as Luxvelum has it). Rough water at a
+    // glancing look mirrors less than a mirror would, and higher parts of the sky.
+    const float alpha = sqrt(0.0012 + sea.z);
+    const float4 br = sqrt(alpha) * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
+    const float  ba = min(br.x * br.x, exp2(-9.28 * cosv)) * br.x + br.y;
+    float  F    = (0.02 * (-1.04 * ba + br.z) + 1.04 * ba + br.w) * saturate(0.5 + gWave.w * 2.0);
+#else
     float  F    = 0.02 + gWave.w * pow(1.0 - cosv, 5.0);
+#endif
     // The horizon (2026-10-03). In the last 2 degrees below it the water shows the sky, as real water does at a
     // glancing look, and the waves show in it as streaks. Without it the sea was one dark tone up to a hard
     // line under a lighter sky, and read as flat. Only that band: over the whole far sea the full reflection
@@ -1442,6 +1548,9 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     hz *= hz;
     F = max(F, 0.7 * hz);
     float3 R    = reflect(dir, N);
+#ifdef WATER_SEA
+    R.z = abs(R.z) + 0.35 * alpha;
+#endif
     float3 sky  = lerp(gFogC.rgb, gSky.rgb, saturate(R.z * 2.5 + 0.35));
     // With the game's sky read (2026-10-07): the fog colour at the horizon, the glow over it at 3 degrees, the sky at
     // 17 degrees and above. At dusk the glow is the orange band, and the water shows it.
@@ -1472,9 +1581,24 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     // widens both: the powers fall with its square, so a size of 2 spreads the glint twice as wide.
     float  sd   = saturate(dot(R, gSun.xyz));
     float  sd2  = saturate(dot(R, gMoon2.xyz));
+#ifdef WATER_SEA
+    // A soft, long glint: the waves smaller than a pixel spread the sun by their roughness (GGX, after Luxvelum), and a
+    // shoulder keeps its middle from burning out.
+    float3 glint = 0.0;
+    {
+        const float al = clamp(alpha + 0.03 / max(gGlint.x, 0.05), 0.02, 0.6), a2 = al * al;
+        const float3 h1 = normalize(gSun.xyz - dir), h2 = normalize(gMoon2.xyz - dir);
+        const float  q1 = saturate(dot(N, h1)), q2 = saturate(dot(N, h2));
+        const float  d1 = q1 * q1 * (a2 - 1.0) + 1.0, d2 = q2 * q2 * (a2 - 1.0) + 1.0;
+        const float  f1 = 0.02 + 0.98 * pow(1.0 - saturate(-dot(dir, h1)), 5.0), f2 = 0.02 + 0.98 * pow(1.0 - saturate(-dot(dir, h2)), 5.0);
+        const float  g1 = (gSun.w * a2 / (d1 * d1) * f1 * saturate(gSun.z * 8.0) + gMoon2.w * a2 / (d2 * d2) * f2) * 0.7;
+        glint = gSunC.rgb * (0.9 * (1.0 - exp(-g1)));
+    }
+#else
     float  gp1  = 700.0 * gGlint.x, gp2 = 60.0 * gGlint.x;
     float3 glint = gSunC.rgb * (gSun.w * (pow(sd, gp1) * 8.0 + pow(sd, gp2) * 0.25) +
                                 gMoon2.w * (pow(sd2, gp1) * 8.0 + pow(sd2, gp2) * 0.25));
+#endif
     // The lighthouse's glitter (2026-10-05, the owner): the waves catching its lamp, a broken path of light across
     // the water toward you, as the moon's. Narrower than the moon's, warm, and less the further the lamp.
     [branch] if (gLh.w > 0.0)
@@ -1510,7 +1634,11 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     // Water Brightness (2026-10-03): the bed through the water and the sky in it, not the glint or the foam.
 )HLSL"
     R"HLSL(
+#ifdef WATER_SEA
+    float3 water = pow(saturate(lerp(body, pow(max(sky, 0.0), 2.2), F)), 1.0 / 2.2);
+#else
     float3 water = lerp(body, sky, F) * gBright.x;
+#endif
     // debug 15 (Debug View 37, 2026-10-16, the owner: the water lighter or darker as the camera turns a little): the
     // mix. Red the reflection's share (F, x5), green what gets through to the bed (T, its mean), blue the path under the
     // surface (full at 10 yards).
@@ -2120,11 +2248,27 @@ float4 main(float2 vpos : VPOS) : COLOR
     // not compile (the 32 registers ps_3_0 has, under Wine's compiler) the water is still drawn, without them.
     const char* const kSsrDefines[] = { "WATER_SSR", "1", nullptr, nullptr };
 
+    // The surface's other forms (2026-12-27): 1 the painted water with the ripples worked out as waves, 2 the natural sea,
+    // which has them too; each without and with Water Reflections. Made when first wanted.
+    const char* const kFormDefines[3][2][8] = {
+        { { nullptr }, { nullptr } },
+        { { "WATER_RIPPLES", "1", nullptr, nullptr }, { "WATER_RIPPLES", "1", "WATER_SSR", "1", nullptr, nullptr } },
+        { { "WATER_SEA", "1", "WATER_RIPPLES", "1", nullptr, nullptr }, { "WATER_SEA", "1", "WATER_RIPPLES", "1", "WATER_SSR", "1", nullptr, nullptr } } };
+    const char* const kFormNames[3][2] = { { nullptr, nullptr }, { "water_ripples", "water_ripples_ssr" }, { "water_sea", "water_sea_ssr" } };
+    IDirect3DPixelShader9* g_psForm[3][2] = {};
+    bool                   g_formTried[3][2] = {};
+    int                    g_form = 0;         // this frame's
+    IDirect3DVolumeTexture9* g_waves = nullptr;   // the waves' texture (waterfield.cpp), this frame's
+
     // The surface's shader for this frame: with the reflections when they are on and it compiled.
     IDirect3DPixelShader9* SurfacePs()
     {
         if ((g_cfg.water.debugSkip & 16) && g_psFlat)
             return g_psFlat;
+        const int ssr = g_cfg.master && g_cfg.water.objects > 0.0f ? 1 : 0;
+        if (g_form)
+            if (IDirect3DPixelShader9* p = g_psForm[g_form][ssr] ? g_psForm[g_form][ssr] : g_psForm[g_form][0])
+                return p;
         return g_cfg.master && g_cfg.water.objects > 0.0f && g_psSsr ? g_psSsr : g_ps;
     }
 
@@ -2211,6 +2355,33 @@ float4 main(float2 vpos : VPOS) : COLOR
         }
         Log("water: the foam's shaders compiled");
         return true;
+    }
+
+    // Which form this frame's water takes, its shaders made: the painted one while the other's waves are not ready.
+    void ChooseForm(IDirect3DDevice9* dev)
+    {
+        const WaterSettings& w = g_cfg.water;
+        g_waves = w.style == 1 ? WaterWaveTexture(dev) : nullptr;
+        int want = g_waves ? 2 : w.realRipples ? 1 : 0;
+        if (want)
+        {
+            const int ssr = g_cfg.master && w.objects > 0.0f ? 1 : 0;
+            if (!g_formTried[want][ssr] && ShaderCacheReady(kFormNames[want][ssr], kPsHlsl, "ps_3_0", kFormDefines[want][ssr]))
+            {
+                g_formTried[want][ssr] = true;
+                if (OgBlob* code = Compile(kPsHlsl, kFormNames[want][ssr], "ps_3_0", kFormDefines[want][ssr]))
+                {
+                    if (FAILED(dev->lpVtbl->CreatePixelShader(dev, static_cast<const DWORD*>(code->lpVtbl->GetBufferPointer(code)),
+                                                              &g_psForm[want][ssr])))
+                        g_psForm[want][ssr] = nullptr;
+                    code->lpVtbl->Release(code);
+                }
+                Log("water: %s %s", kFormNames[want][ssr], g_psForm[want][ssr] ? "made" : "could not be made");
+            }
+            if (!g_psForm[want][ssr] && !g_psForm[want][0])
+                want = 0;
+        }
+        g_form = want;
     }
 
     // The screen as it is before the water, out of the render target bound now: what lies under the water,
@@ -2791,6 +2962,115 @@ float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(z, uv).rrrr; }
                 o[3] = -1.0f;
                 float* w = out + kRings * 4 + i * 4;
                 w[0] = w[1] = w[2] = w[3] = 0.0f;
+            }
+        }
+    }
+
+    // The bodies in the water, for the ripples worked out as waves (waterfield.cpp): each one's footprint held in the water
+    // where it stands, drawn from its last place to this one. The speeds and depths follow Luxvelum's (Stormhand-dev).
+    struct Wader { float pos[3]; float motion; float phase; };
+    std::vector<Wader> g_waders;
+    double g_waderTime = 0.0;
+    void RippleFeed(IDirect3DDevice9* dev)
+    {
+        const double now = Now();
+        const int due = WaterRipplesDue(now);
+        float cam[3];
+        if (!due || !ClientCamera(cam))
+            return;
+        const WaterSettings& w = g_cfg.water;
+        const float dt = static_cast<float>(now - g_waderTime);
+        const bool  steady = dt > 1e-3f && dt < 0.4f;
+        g_waderTime = now;
+        std::vector<Wader> held;
+        RippleStamp st[24];
+        int n = 0;
+        const UnitPositions& units = ClientUnits();
+        for (int u = 0; u < units.count; ++u)
+        {
+            const float* p = units.pos[u];
+            const float dx = p[0] - cam[0], dy = p[1] - cam[1];
+            if (dx * dx + dy * dy > 34.0f * 34.0f)
+                continue;
+            float wz = 0.0f;
+            const bool level = WaterLevelAt(p, wz);
+            const bool in = MaybeInWater(p);
+            if (!in && !(level && p[2] < wz + 2.0f && p[2] > wz - 3.0f))
+                continue;
+            const Wader* was = nullptr;
+            float best = 1.5f * 1.5f;
+            if (steady)
+                for (const Wader& q : g_waders)
+                {
+                    const float ex = q.pos[0] - p[0], ey = q.pos[1] - p[1], d2 = ex * ex + ey * ey;
+                    if (d2 < best)
+                    {
+                        best = d2;
+                        was = &q;
+                    }
+                }
+            Wader now1 = { { p[0], p[1], p[2] }, 0.0f, was ? was->phase : static_cast<float>(fmod(p[0] * 0.37 + p[1] * 0.73, 1.0)) };
+            const float speed = was ? sqrtf(best) / dt : 0.0f;
+            const float ramp = dt / 0.25f;
+            const float want = (std::min)(speed / 4.5f, 1.0f);
+            now1.motion = was ? was->motion + (std::min)((std::max)(want - was->motion, -ramp), ramp) : 0.0f;
+            held.push_back(now1);
+            if (n >= 23)
+                continue;
+            // A landing: down through the surface faster than any walk (Jump Ripple), as RingsUpdate has it.
+            const float fall = was ? (was->pos[2] - p[2]) / dt : 0.0f;
+            if (level && w.jumpRipple > 0.0f && fall > 4.0f && was->pos[2] > wz - 0.05f && p[2] < wz)
+            {
+                RippleStamp& s = st[n++];
+                s.from[0] = s.to[0] = p[0];
+                s.from[1] = s.to[1] = p[1];
+                s.radius = 1.1f;
+                s.level = -0.45f * w.jumpRipple * (std::min)(1.5f, fall / 8.0f);
+                s.held = false;
+                s.foam = 0.8f;
+            }
+            if (!in)
+                continue;
+            const float deep = level ? wz - p[2] : 1.0f;
+            // The feet alone a little, the waist the most, all under small again; still, a slow breath, or the rings stop.
+            const float body = (std::min)(deep / 0.5f, 1.0f) * (1.0f - 0.7f * (std::min)((std::max)(deep - 1.4f, 0.0f), 1.0f));
+            const float move = now1.motion;
+            const float still = 0.9f * w.rippleDepth * (0.2f + sinf(static_cast<float>(fmod(now * 1.7 + now1.phase, 1.0)) * 6.2831853f));
+            RippleStamp& s = st[n++];
+            for (int k = 0; k < 2; ++k)
+            {
+                s.from[k] = was ? was->pos[k] : p[k];
+                s.to[k] = p[k];
+            }
+            s.radius = 0.45f + 0.1f * move;
+            s.level = body * (w.ripples / 0.4f) * (still * (1.0f - move) + 3.0f * (w.rippleDepthMoving / 3.4f) * move);
+            s.foam = body * 0.75f * (std::min)((std::max)(move * 1.6f - 0.4f, 0.0f), 1.0f);
+        }
+        g_waders.swap(held);
+        // The ships, with Ship Wake on.
+        if (w.shipWake > 0.0f)
+            for (const Hull& h : g_hulls)
+                if (h.ship && h.seen > now - 0.25 && n < 24)
+                {
+                    RippleStamp& s = st[n++];
+                    for (int k = 0; k < 2; ++k)
+                    {
+                        s.to[k] = h.pos[k];
+                        s.from[k] = h.pos[k] - h.vel[k] * (steady ? dt : 0.0f);
+                    }
+                    const float v = sqrtf(h.vel[0] * h.vel[0] + h.vel[1] * h.vel[1]);
+                    s.radius = w.shipWake * 0.45f;
+                    s.level = 3.0f * w.shipWakeDepth * (std::min)(v / 6.0f, 1.0f);
+                    s.foam = (std::min)(v / 6.0f, 1.0f) * 0.7f;
+                }
+        for (int i = 0; i < due; ++i)
+        {
+            WaterRippleStep(dev, cam, st, n);
+            for (int k = 0; k < n; ++k)   // a second step the same frame: where they are now, the splashes not again
+            {
+                memcpy(st[k].from, st[k].to, sizeof(st[k].from));
+                if (!st[k].held)
+                    st[k].level = 0.0f;
             }
         }
     }
@@ -3892,6 +4172,9 @@ void WaterBeforeDraw(IDirect3DDevice9* dev, const WaterChunk& c)
     // Nothing of ours is bound while the copies below are made into our textures, and the constants made below
     // go up at the next chunk (2026-10-06).
     UnbindFrame(dev);
+    ChooseForm(dev);
+    if (g_form)
+        RippleFeed(dev);
     g_copyOk = EnsureShaders(dev) && CopyUnder(dev);
     if (!g_copyOk)
     {
@@ -4097,6 +4380,22 @@ namespace
             ssr[18] = 1.5f;
             ssr[19] = w.objectsDebug ? 1.0f : 0.0f;
             dev->lpVtbl->SetPixelShaderConstantF(dev, 100, ssr, 5);
+        }
+        // c105 to c110, the waves' and the ripples' textures.
+        if (g_form)
+        {
+            float f[7 * 4];
+            const float cam[3] = { g_psc[28], g_psc[29], g_psc[30] };
+            WaterFieldConstants(cam, Now(), w.waveScale, f);
+            dev->lpVtbl->SetPixelShaderConstantF(dev, 105, f, 6);
+            auto* d = dev->lpVtbl;
+            if (IDirect3DTexture9* r = WaterRippleTexture())
+                BindSampler(dev, 7, r, D3DTEXF_LINEAR, D3DTEXF_NONE, D3DTADDRESS_CLAMP);
+            if (g_waves)
+            {
+                BindSampler(dev, 8, reinterpret_cast<IDirect3DTexture9*>(g_waves), D3DTEXF_LINEAR, D3DTEXF_LINEAR, D3DTADDRESS_WRAP);
+                d->SetSamplerState(dev, 8, D3DSAMP_ADDRESSW, D3DTADDRESS_WRAP);
+            }
         }
         auto note = [&](ChunkReg& r, UINT reg) { memcpy(r.v, k + (reg - kPsReg) * 4, sizeof(r.v)); r.known = true; };
         note(g_c167, kPsReg + 47);
@@ -5773,6 +6072,14 @@ bool WaterTextureIsWater(IDirect3DDevice9* dev, bool patchOnly)
 
 void WaterReset()
 {
+    WaterFieldReset();
+    for (auto& f : g_psForm)
+        for (auto*& p : f)
+            SafeRelease(p);
+    memset(g_formTried, 0, sizeof(g_formTried));
+    g_waves = nullptr;
+    g_form = 0;
+    g_waders.clear();
     SafeRelease(g_probeWetPs);
     g_probeWetFailed = false;
     for (int i = 0; i < 2; ++i)
@@ -5977,6 +6284,10 @@ void WaterShaderList()
     ShaderPrecompile("water_classify", kPsHlsl, "ps_3_0", kClassifyDefines);
     ShaderPrecompile("water_dry", kPsHlsl, "ps_3_0", kDryDefines);
     ShaderPrecompile("water_ps_ssr", kPsHlsl, "ps_3_0", kSsrDefines);
+    for (int f = 1; f < 3; ++f)
+        for (int s = 0; s < 2; ++s)
+            ShaderPrecompile(kFormNames[f][s], kPsHlsl, "ps_3_0", kFormDefines[f][s]);
+    WaterFieldShaderList();
     ShaderPrecompile("water_bodydepth", kBodyDepthPsHlsl, "ps_3_0");
     ShaderPrecompile("wet_vs", kWetVsHlsl, "vs_3_0");
     ShaderPrecompile("wet_ps", kWetPsHlsl, "ps_3_0");

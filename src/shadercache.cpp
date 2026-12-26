@@ -185,8 +185,11 @@ namespace
         g_cv.notify_all();
     }
 
+    std::atomic<bool> g_working{ false };   // the worker is at its list
+
     DWORD WINAPI Worker(LPVOID)
     {
+        struct End { ~End() { g_working = false; } } end;
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         auto real = reinterpret_cast<PFN_D3DCompile>(
             GetProcAddress(GetModuleHandleA("d3dcompiler_47.dll"), "D3DCompile"));
@@ -285,11 +288,25 @@ void ShaderCacheStart(const wchar_t* dir)
     CloudsShaderList();
     BodyMaskShaderList();
     ShadowShaderList();
+    g_working = true;
     HANDLE t = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr);
     if (t)
         CloseHandle(t);
     else
+    {
+        g_working = false;
         Log("shaders: could not start the worker");
+    }
+}
+
+bool ShaderCacheReady(const char* name, const char* src, const char* profile, const char* const* defines)
+{
+    if (!g_working)
+        return true;
+    const uint64_t key = Key(src, strlen(src), name, defines && defines[0] ? defines : nullptr, "main", profile, 0, 0);
+    std::lock_guard<std::mutex> lock(g_m);
+    const auto it = g_entries.find(key);
+    return it != g_entries.end() && it->second.state != Entry::kPending;
 }
 
 HRESULT ShaderCacheCompile(PFN_D3DCompile real, LPCVOID src, SIZE_T size, LPCSTR name, const void* defines,

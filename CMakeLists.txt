@@ -61,6 +61,7 @@ add_library(comfyatmos SHARED
     src/zones.cpp
     src/cloudshapes.cpp
     src/cloudvolume.cpp
+    src/waterfield.cpp
     src/weather.cpp
     src/eyewater.cpp
     src/textprotection.cpp

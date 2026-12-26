@@ -16,6 +16,10 @@ HRESULT ShaderCacheCompile(PFN_D3DCompile real, LPCVOID src, SIZE_T size, LPCSTR
 // For a pass's list: one shader as the pass compiles it (entry "main", flags 0); defines as D3DCompile takes them.
 void ShaderPrecompile(const char* name, const char* src, const char* profile, const char* const* defines = nullptr);
 
+// Whether a listed shader can be had without compiling it here: the worker has made it, or will not (then the caller may as
+// well). For a pass that has another way to draw until then.
+bool ShaderCacheReady(const char* name, const char* src, const char* profile, const char* const* defines = nullptr);
+
 // Each pass lists its shaders with these (defined in its own file).
 void AaShaderList();
 void BeaconShaderList();
