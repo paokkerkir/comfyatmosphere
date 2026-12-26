@@ -2440,12 +2440,12 @@ local ENTRIES = {
 	},
 	{
 		name = "COMFYATMOSPHERE_CLOUD_STYLE",
-		desc = "Choose textured Cumulus clouds or procedurally generated Stylized (3-Tone) clouds.",
+		desc = "Cumulus: soft textured clouds. Stylized: flat clouds in three tones. Volumetric: clouds with a body, lit by the sun through it.",
 		type = "slider",
 		cvar = "comfyCloudStyle",
 		dependency = { "comfyClouds", "1" },
 		minval = 0,
-		maxval = 1,
+		maxval = 2,
 		step = 1,
 	},
 	{
@@ -3028,7 +3028,7 @@ local WINDOW_VALUE_TEXT = {
 	comfyVolumeDownscale = { "Full", "Half", "Third", "Quarter" },
 	comfyAA = { "Off", "FXAA", "SMAA" },
 	comfyAAQuality = { "Low", "Medium", "High" },
-	comfyCloudStyle = { "Cumulus", "Stylized (3-Tone)" },
+	comfyCloudStyle = { "Cumulus", "Stylized (3-Tone)", "Volumetric" },
 	gxMultisample = { "Off (1x)", "2x", "4x", "8x" },
 	anisotropic = { "Off (1x)", "2x", "4x", "8x", "16x" },
 	weatherDensity = { "Off", "Low", "Medium", "High" },
@@ -3176,6 +3176,8 @@ WINDOW_VALUE_TEXT.comfyCloudColorSource = {
 };
 
 local CLOUD_SHARED = { "comfyClouds", "comfyCloudStyle", "comfyCloudHideOriginal", "comfyCloudRenderScale" };
+-- The Cumulus controls the Volumetric style takes too.
+local CLOUD_VOLUMETRIC = { comfyCloudSpeed = true, comfyCloudCover = true, comfyCloudSoftness = true, comfyCloudScale = true, comfyCloudLayerSoftness = true };
 local CLOUD_GROUPS = {
 	{ title = "Cumulus", controls = { "comfyCloudSpeed", "comfyCloudCover", "comfyCloudSoftness", "comfyCloudDome",
 	  "comfyCloudCelShading", "comfyCloudBandSoftness", "comfyCloudPuffiness", "comfyCloudScale",
@@ -3479,7 +3481,8 @@ local function WindowRefresh()
 			for i = 1, table.getn(option.dependency), 2 do
 				local depKey = option.dependency[i];
 				local depVal = option.dependency[i + 1];
-				if not HasCVar(depKey) or GetCVar(depKey) ~= depVal then
+				if not HasCVar(depKey) or (GetCVar(depKey) ~= depVal and
+						not (depKey == "comfyCloudStyle" and depVal == "0" and GetCVar(depKey) == "2" and CLOUD_VOLUMETRIC[option.cvar])) then
 					enabled = false;
 					if depKey == "comfyVolume" then
 						reason = "Disabled: requires Volumetric Light ON.";
@@ -3881,7 +3884,7 @@ local function CloudSectionBuild(content, scroll, Add, entryByCvar)
 					group.stylizedShape:Hide();
 				end
 			end
-			if height > 0 and (not group.style or style == group.style) then
+			if height > 0 and (not group.style or style == group.style or (style == "2" and group.style == "0")) then
 				group.header:SetPoint("TOPLEFT", content, "TOPLEFT", 4, y);
 				group.header:SetText((group.open and "- " or "+ ") .. group.title);
 				group.header:Show();
