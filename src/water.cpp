@@ -246,7 +246,7 @@ float4 gFoam : register(c123);     // 1 / foamWidth, 1 / foamScale, speed, debug
 float4 gCol  : register(c124);     // the foam's colour, the distance it is gone at
 float4 gFogC : register(c125);     // the game's fog colour, 1 / the distance it fades over
 float4 gFog  : register(c126);     // the game's fog start, 1 / (end - start), 1 when known; w 1 with the
-                                   // foliage mask (sLeaves)
+                                   // foliage mask (sLeaves), 0.5 with it but no drawn foam (for StaysDry alone)
 float4 gGlow : register(c129);     // the sky's glow just over the horizon; w 1 when it was read
 float4 gCam  : register(c127);     // the camera in the world
 float4 gReach : register(c128);    // 1 / foamReach, ripples' strength, wet sand's darkness, rings in use
@@ -306,6 +306,24 @@ float3 BedAt(float2 uvq)
     float4 wp  = ndc.x * gI0 + ndc.y * gI1 + d * gI2 + gI3;
     return wp.xyz / wp.w;
 }
+#if defined(WATER_DRY) || defined(WATER_BASE)
+// What stays dry (2026-12-26, a small fishing boat's floor under water): a thing that stands in deep water, not the
+// ground (sLeaves). The swell lifts the water with no knowledge of what floats in it, and flooded a floor that lies
+// over the flat water. A floor up to 0.15 yards under the flat water stays dry too, as it did until 0.22: the
+// client's own water is a hair over the floors of some boats. A wall is cut at the flat water.
+// S: the point seen under the water; pf: the flat water's point here; gd: the map's depth; gSw2.z: the swell's
+// height. Only where a wave that covers S is within 10 yards of it: not a hull far behind a wave.
+// Its own small draw marks these pixels in the stencil (WaterFlush): in the water's shader it took too many registers.
+bool StaysDry(float3 S, float3 pf, float gd, float2 uv)
+{
+    const float3 f = cross(ddx(S), ddy(S));
+    const float  h = S.z - pf.z;
+    const float2 o = S.xy - pf.xy;
+    const float  under = f.z * f.z > 0.5 * dot(f, f) ? -0.15 : 0.0;
+    return gFog.w > 0.25 && gSw2.w < 0.5 && !(gd < 0.75) && h > under && dot(o, o) < 100.0 &&
+           (gSw2.z - h) * length(pf.xy) < 10.0 * -pf.z && tex2Dlod(sLeaves, float4(uv, 0, 0)).r < 0.5;
+}
+#endif
 )HLSL"
     // Split: MSVC takes no string literal longer than 16 KB (C2026).
     R"HLSL(
@@ -476,6 +494,9 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     float sv = saturate(-dir.z);
     float path = max(d, 0.05) * rsqrt(1.0 - (1.0 - sv * sv) * 0.5653);
     float3 bed = tex2Dlod(sScene, float4(uv, 0, 0)).rgb;
+    // Over what stays dry, the screen from before the water: the client's own water is drawn there.
+    if (StaysDry(BedAt(uv), rel, gd, uv))
+        return float4(bed, rel.z < 0.0 ? 1.0 : 0.0);
     float3 lum = float3(0.299, 0.587, 0.114);
     float3 tint = gDeep.rgb / max(dot(gDeep.rgb, lum), 0.001);
     bed = lerp(bed, dot(bed, lum) * tint, 0.7 + 0.2 * (1.0 - exp(-2.5 * path)));
@@ -486,6 +507,10 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     float3 colour = lerp(body, sky, F) * gBright.x;
     colour = lerp(colour, gFogC.rgb, gFog.z * saturate((dist - gFog.x) * gFog.y));
     return float4(colour, rel.z < 0.0 ? gDeep.w : 0.0);
+#elif defined(WATER_DRY)
+    const float2 uv = (vpos + 0.5) * gScr.xy;
+    clip(StaysDry(BedAt(uv), rel, gd, uv) ? 1.0 : -1.0);
+    return float4(0.0, 0.0, 0.0, 0.0);
 #else
 )HLSL"
     R"HLSL(
@@ -1763,6 +1788,8 @@ float4 main(float2 vpos : VPOS) : COLOR
     IDirect3DPixelShader9*  g_psFlat = nullptr;        // one colour, for measuring: [water] debugSkip 16
     IDirect3DPixelShader9*  g_psClassify = nullptr;    // the sand part's classifying draw (WATER_CLASSIFY)
     constexpr DWORD         kSandBit = 0x02;           // its stencil mark: a free bit (bodymask.cpp has 0x04 to 0x80)
+    IDirect3DPixelShader9*  g_psDry = nullptr;         // marks what stays dry (WATER_DRY, StaysDry)
+    constexpr DWORD         kDryBit = 0x01;            // its stencil mark: the last free bit
     bool                    g_tried  = false;
     bool                    g_failed = false;
 
@@ -1988,6 +2015,7 @@ float4 main(float2 vpos : VPOS) : COLOR
 
     // The sand part's classifying draw (2026-10-11): the water's shader up to its keep test (see WaterFlush).
     const char* const kBaseDefines[] = { "WATER_BASE", "1", nullptr, nullptr };
+    const char* const kDryDefines[] = { "WATER_DRY", "1", nullptr, nullptr };
     const char* const kClassifyDefines[] = { "WATER_CLASSIFY", "1", nullptr, nullptr };
 
     OgBlob* Compile(const char* src, const char* name, const char* profile, const char* const* defines = nullptr)
@@ -2029,6 +2057,12 @@ float4 main(float2 vpos : VPOS) : COLOR
         {
             if (FAILED(dev->lpVtbl->CreatePixelShader(dev, static_cast<const DWORD*>(code->lpVtbl->GetBufferPointer(code)), &g_psBase)))
                 g_psBase = nullptr;
+            code->lpVtbl->Release(code);
+        }
+        if (OgBlob* code = Compile(kPsHlsl, "water_dry", "ps_3_0", kDryDefines))
+        {
+            if (FAILED(dev->lpVtbl->CreatePixelShader(dev, static_cast<const DWORD*>(code->lpVtbl->GetBufferPointer(code)), &g_psDry)))
+                g_psDry = nullptr;
             code->lpVtbl->Release(code);
         }
         // Without it the sand part runs the whole shader over every chunk's grid, as before.
@@ -3744,11 +3778,11 @@ void WaterBeforeDraw(IDirect3DDevice9* dev, const WaterChunk& c)
     MakeFoamBody(dev);
     MakeNoise(dev);
     // The foliage drawn so far, for the foam round objects (2026-10-05): built now, at the first water draw.
-    // Whenever the foam is drawn: the shore's foam reads the ground in it too.
-    g_leaves = g_cfg.water.foamDrawn ? BodyMaskLeavesNow(dev) : nullptr;
+    // Always (2026-12-26): the shore's foam reads the ground in it, and what stays dry does whatever the foam.
+    g_leaves = BodyMaskLeavesNow(dev);
     // Without the mask the ground cannot be told from an object: no foam round objects then (below, gFog.w).
     FrameConstants(c);
-    g_psc[27] = g_leaves ? 1.0f : 0.0f;   // c126.w
+    g_psc[27] = !g_leaves ? 0.0f : g_cfg.water.foamDrawn ? 1.0f : 0.5f;   // c126.w: the foam tests for over 0.5
     g_psc[190] = g_sceneOk ? 1.0f : 0.0f;
     D3DVIEWPORT9 vp = {};
     if (SUCCEEDED(dev->lpVtbl->GetViewport(dev, &vp)) && vp.MaxZ > vp.MinZ)
@@ -4454,6 +4488,44 @@ void WaterFlush(IDirect3DDevice9* dev)
     float mode[4] = { g_psc[188], surface ? 1.0f : 0.0f, g_psc[190], g_psc[191] };
     SetChunkReg(dev, kPsReg + 47, g_c167, mode);
 
+    // What stays dry (StaysDry): marked in the stencil first, on the flat mesh with no depth test, and every part
+    // below skips the mark. The swell's height goes in c168.z, which only the draw over the bodies reads otherwise.
+    const float swellH = (std::min)(g_cfg.water.waveHeight, 2.0f);
+    auto drawFlat = [&]()
+    {
+        for (const PendingChunk& p : g_pending)
+        {
+            const float sw2[4] = { g_psc[192], g_psc[193], swellH, p.c.city ? 1.0f : 0.0f };
+            SetChunkReg(dev, kPsReg + 48, g_c168, sw2);
+            bind(p, true);
+            const float flat[4] = { p.vc[36], p.vc[37], p.vc[38], 0.0f };
+            d->SetVertexShaderConstantF(dev, kVsReg + 9, flat, 1);
+            drawGame(p);
+        }
+    };
+    const DWORD bodyBits = bit;
+    if (skipBodies && surface && g_psDry && g_leaves && !g_cfg.water.debugSkip)
+    {
+        DWORD pass = D3DSTENCILOP_KEEP;
+        d->GetRenderState(dev, D3DRS_STENCILPASS, &pass);
+        d->SetRenderState(dev, D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
+        d->SetRenderState(dev, D3DRS_STENCILREF, kDryBit);
+        d->SetRenderState(dev, D3DRS_STENCILWRITEMASK, kDryBit);
+        d->SetRenderState(dev, D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
+        d->SetRenderState(dev, D3DRS_COLORWRITEENABLE, 0);
+        d->SetRenderState(dev, D3DRS_ZENABLE, FALSE);
+        d->SetPixelShader(dev, g_psDry);
+        drawFlat();
+        d->SetPixelShader(dev, g_ps);
+        d->SetRenderState(dev, D3DRS_COLORWRITEENABLE, oldCw);
+        d->SetRenderState(dev, D3DRS_STENCILPASS, pass);
+        d->SetRenderState(dev, D3DRS_STENCILWRITEMASK, 0);
+        d->SetRenderState(dev, D3DRS_STENCILREF, 0);
+        d->SetRenderState(dev, D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+        bit |= kDryBit;
+        d->SetRenderState(dev, D3DRS_STENCILMASK, bit);
+    }
+
     // The sand part, over each chunk's whole grid (EnsureGridIb). It keeps only the pixels at the waterline, and
     // the whole shader ran on every pixel of every grid to find them: 2 ms of the 9 at Auberdine (2026-10-11). So
     // first a draw of the shader up to its keep test (WATER_CLASSIFY) marks the pixels it keeps in the stencil
@@ -4542,18 +4614,23 @@ void WaterFlush(IDirect3DDevice9* dev)
         // The depth test keeps it off what stands above the surface.
         if (skipBodies && !(g_cfg.water.debugSkip & 4))
         {
-            d->SetRenderState(dev, D3DRS_STENCILFUNC, D3DCMP_NOTEQUAL);   // marked: a body or a model
+            // Marked: a model, then a body (which has both of the mask's bits), and not what stays dry.
+            const DWORD marks[2] = { bodyBits & 0x40u, bodyBits };
             // Without depth writes (2026-10-06): with them, and the shader's clip(), the stencil was tested after the
             // shader ran, so the whole shader ran on every pixel of the chunk, about 3 ms a frame at the harbour.
             // Without, the stencil turns the unmarked pixels away first. Over the legs the depth stays the game's
             // flat water, which its own draw wrote ([depth] waterDepth), not our swell's.
             d->SetRenderState(dev, D3DRS_ZWRITEENABLE, FALSE);
-            for (const PendingChunk& p : g_pending)
+            for (const DWORD mark : marks)
             {
-                const float body[4] = { g_psc[192], 1.0f, g_cfg.water.cover, p.c.city ? 1.0f : 0.0f };
-                SetChunkReg(dev, kPsReg + 48, g_c168, body);
-                bind(p, true);
-                drawGame(p);
+                d->SetRenderState(dev, D3DRS_STENCILREF, mark);
+                for (const PendingChunk& p : g_pending)
+                {
+                    const float body[4] = { g_psc[192], 1.0f, g_cfg.water.cover, p.c.city ? 1.0f : 0.0f };
+                    SetChunkReg(dev, kPsReg + 48, g_c168, body);
+                    bind(p, true);
+                    drawGame(p);
+                }
             }
             // Then the surface's depth over them, colour off (kBodyDepthPsHlsl, 2026-10-07): a shader of a few
             // instructions, so its clip() costs little where the stencil is tested late. The depth test keeps
@@ -4563,10 +4640,14 @@ void WaterFlush(IDirect3DDevice9* dev)
                 d->SetRenderState(dev, D3DRS_COLORWRITEENABLE, 0);
                 d->SetRenderState(dev, D3DRS_ZWRITEENABLE, TRUE);
                 d->SetPixelShader(dev, g_psBodyDepth);
-                for (const PendingChunk& p : g_pending)
+                for (const DWORD mark : marks)
                 {
-                    bind(p, true);
-                    drawGame(p);
+                    d->SetRenderState(dev, D3DRS_STENCILREF, mark);
+                    for (const PendingChunk& p : g_pending)
+                    {
+                        bind(p, true);
+                        drawGame(p);
+                    }
                 }
                 d->SetRenderState(dev, D3DRS_COLORWRITEENABLE, oldCw);
             }
@@ -4586,13 +4667,7 @@ void WaterFlush(IDirect3DDevice9* dev)
         d->SetRenderState(dev, D3DRS_DEPTHBIAS, 0);
         d->SetRenderState(dev, D3DRS_SLOPESCALEDEPTHBIAS, 0);
         d->SetPixelShader(dev, g_psBase);
-        for (const PendingChunk& p : g_pending)
-        {
-            bind(p, true);
-            const float flat[4] = { p.vc[36], p.vc[37], p.vc[38], 0.0f };
-            d->SetVertexShaderConstantF(dev, kVsReg + 9, flat, 1);
-            drawGame(p);
-        }
+        drawFlat();
     }
 
     // Our textures stay bound until the world's end (WaterWorldEnded); the client's state goes back now.
@@ -5537,6 +5612,7 @@ void WaterReset()
     SafeRelease(g_psBodyDepth);
     SafeRelease(g_psFlat);
     SafeRelease(g_psClassify);
+    SafeRelease(g_psDry);
     g_underW = g_underH = 0;
     g_tried = false;
     g_failed = false;
@@ -5681,6 +5757,7 @@ void WaterShaderList()
     ShaderPrecompile("water_ps", kPsHlsl, "ps_3_0");
     ShaderPrecompile("water_base", kPsHlsl, "ps_3_0", kBaseDefines);
     ShaderPrecompile("water_classify", kPsHlsl, "ps_3_0", kClassifyDefines);
+    ShaderPrecompile("water_dry", kPsHlsl, "ps_3_0", kDryDefines);
     ShaderPrecompile("water_bodydepth", kBodyDepthPsHlsl, "ps_3_0");
     ShaderPrecompile("wet_vs", kWetVsHlsl, "vs_3_0");
     ShaderPrecompile("wet_ps", kWetPsHlsl, "ps_3_0");
