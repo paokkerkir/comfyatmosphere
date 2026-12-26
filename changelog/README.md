@@ -5,6 +5,8 @@ controls it adds. The reasoning and the measurements are in `NOTES.md`, one sect
 
 ## 2026-12-26
 
+- [0.23.1 release notes](2026-12-26-release-0.23.1.md): the game's water at some angles, the cost of Projectiles and Impacts, and
+  overhead names without MSAA.
 - [0.23 release notes](2026-12-26-release-0.23.md): the crash on a graphics restart, water on a boat's floor, the game's
   water showing from some angles, and Ildourol's work of 23 and 24 December.
 

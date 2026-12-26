@@ -601,6 +601,9 @@ namespace
     }
 
     bool               g_worldEnded = false;    // the world finished drawing this frame
+    void               ReportWaterMiss();       // below, with WaterKind
+    const char*        g_worldEndWhy = "";      // what ended it, and after how many draws
+    uint32_t           g_worldEndDraw = 0;
     std::unordered_set<void*> g_waterPs;        // the client's water pixel shaders (IsWaterDraw)
     unsigned g_seeThroughDraws = 0, g_seeThroughLast = 0;   // IsSeeThroughModel's draws this frame, and last frame
     unsigned g_depthOnlySkipped = 0, g_depthOnlyLast = 0;   // IsDepthOnlyModel's, the same way
@@ -736,6 +739,8 @@ namespace
         if (g_worldEnded)
             return;
         g_worldEnded = true;
+        g_worldEndWhy = why;
+        g_worldEndDraw = g_frameDraws;
         FogColourChoose(g_probe.active);
         {
             IDirect3DSurface9* rt = nullptr;
@@ -1567,6 +1572,7 @@ namespace
         LampsFrameEnd();
         BodyMarkFrameEnd(dev);
         WaterFrameEnd(dev);
+        ReportWaterMiss();
         GrassFrameEnd();
         LightsFrame();
         SpellsFrame();
@@ -2223,8 +2229,21 @@ namespace
         if (g_inPass || !WaterPending())
             return;
         g_inPass = true;
-        WaterFlush(dev);
+        if (g_worldEnded)
+            WaterWorldEnded(dev);   // water after a world's end taken too early: our textures come off now
+        else
+            WaterFlush(dev);
         g_inPass = false;
+    }
+
+    // Overhead names are drawn into a target of ours (textprotection.cpp): as a pass of ours, or its own switch of
+    // the render target was taken for the end of the world, in the middle of it (2026-12-26).
+    template <typename... Args> bool CaptureText(Args... args)
+    {
+        g_inPass = true;
+        const bool taken = TextProtectionTryCaptureDraw(args...);
+        g_inPass = false;
+        return taken;
     }
 
     // Whether a surface is at least half the back buffer each way: only such a target can hold the world, so a switch
@@ -2925,7 +2944,7 @@ namespace
             WaterNoteRain(dev, pc);   // the game's rain, for the rings on the water (2026-10-05)
         MaybeFireRays(dev);
         if (!g_inPass && !g_skyPhase && !g_worldEnded && WorldBegun() &&
-            TextProtectionTryCaptureDraw(dev, true, false, false, prim, 0, 0, 0, sv, pc, nullptr, 0, nullptr, D3DFMT_UNKNOWN))
+            CaptureText(dev, true, false, false, prim, 0, 0, 0, sv, pc, nullptr, 0, nullptr, D3DFMT_UNKNOWN))
             return S_OK;
         CountDraw(dev, "DrawPrimitive", prim, pc, false, sv, VertsForPrims(prim, pc));
         if (!g_inPass && !g_skyPhase && !g_worldEnded)
@@ -3198,14 +3217,108 @@ namespace
     // lava and slime, so its texture has to look like water.
     enum LiquidKind { kNotLiquid, kLiquidOther, kWater, kCityWater };
 
-    LiquidKind WaterKind(IDirect3DDevice9* dev, UINT nv)
+    // The map's water by its form: a blended grid of 81 points, vertex format 0x212.
+    bool IsWaterGrid(IDirect3DDevice9* dev, UINT nv)
     {
-        if (g_inPass || g_skyPhase || g_worldEnded || g_vshader)
+        if (nv != 81)
+            return false;
+        DWORD fvf = 0, blend = 0;
+        dev->lpVtbl->GetFVF(dev, &fvf);
+        if (fvf != 0x212)
+            return false;
+        dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &blend);
+        return blend != 0;
+    }
+
+    // Water the checks below used to leave to the game (2026-12-26, the owner: a small turn of the camera and the
+    // game's own water shows). Each was one flag of ours against what the device was really set to, and one wrong
+    // flag took all the water of the frame. Counted by reason, and logged a few times, to say which it was.
+    enum WaterMiss { kMissShader, kMissEnded, kMissDepthWrite, kMissNoShader, kMissSky, kMissOther, kMissCount };
+    const char* const kMissName[kMissCount] = {
+        "a vertex shader was noted that the device no longer had", "the world had been taken as finished",
+        "depth writes were on", "no pixel shader was bound", "the sky phase was still on", "not recognised" };
+    unsigned g_missNow[kMissCount] = {};
+    unsigned g_missLogged[kMissCount] = {};
+    double   g_missNext[kMissCount] = {};
+
+    void ReportWaterMiss()   // at Present
+    {
+        for (int k = 0; k < kMissCount; ++k)
+        {
+            const unsigned n = g_missNow[k];
+            g_missNow[k] = 0;
+            if (!n || g_missLogged[k] >= 20 || Now() < g_missNext[k])
+                continue;
+            ++g_missLogged[k];
+            g_missNext[k] = Now() + 5.0;
+            Log("water: frame %llu, %u water draws where %s: %s. %u draws, world ended by \"%s\" after %u",
+                static_cast<unsigned long long>(g_frame), n, kMissName[k],
+                k == kMissSky || k == kMissOther ? "left to the game" : "drawn as ours all the same", g_frameDraws,
+                g_worldEnded ? g_worldEndWhy : "nothing", g_worldEnded ? g_worldEndDraw : 0u);
+        }
+    }
+
+    // Before anything else looks at a draw: the shader the device has, where the hook's note of it says otherwise.
+    void SyncShaderAtWater(IDirect3DDevice9* dev, UINT nv)
+    {
+        if (!g_vshader || g_inPass || !IsWaterGrid(dev, nv))
+            return;
+        IDirect3DVertexShader9* vs = nullptr;
+        if (FAILED(dev->lpVtbl->GetVertexShader(dev, &vs)))
+            return;
+        if (vs)
+            vs->lpVtbl->Release(vs);
+        else
+            ++g_missNow[kMissShader];
+        g_vshader = vs;
+    }
+
+    // Water after the world's end, still in the world's camera and in its own render target: the end came too early.
+    bool WaterAfterEnd(IDirect3DDevice9* dev)
+    {
+        if (!g_lastPersp || SmallViewport(dev))
+            return false;
+        IDirect3DSurface9* rt = nullptr;
+        dev->lpVtbl->GetRenderTarget(dev, 0, &rt);
+        const bool same = rt && rt == g_worldRt;
+        if (rt) rt->lpVtbl->Release(rt);
+        return same;
+    }
+
+    LiquidKind WaterKind(IDirect3DDevice9* dev, UINT nv, bool count = false)
+    {
+        if (g_inPass || g_vshader)
             return kNotLiquid;
+        const bool grid = IsWaterGrid(dev, nv);
+        if (g_skyPhase)
+        {
+            if (grid && count && !SmallViewport(dev))
+                ++g_missNow[kMissSky];
+            return kNotLiquid;
+        }
+        if (g_worldEnded)
+        {
+            if (!grid || !WaterAfterEnd(dev))
+                return kNotLiquid;
+            if (count)
+                ++g_missNow[kMissEnded];
+        }
         DWORD blend = 0, zwrite = 1;
         dev->lpVtbl->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zwrite);
         if (zwrite)
-            return kNotLiquid;
+        {
+            // Only through a pixel shader already seen drawing the water.
+            IDirect3DPixelShader9* known = nullptr;
+            if (grid)
+                dev->lpVtbl->GetPixelShader(dev, &known);
+            if (known)
+                known->lpVtbl->Release(known);
+            if (!known || !g_waterPs.count(known))
+                return kNotLiquid;
+            if (count)
+                ++g_missNow[kMissDepthWrite];
+            return kWater;
+        }
         dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &blend);
         if (!blend)
             return kNotLiquid;
@@ -3217,8 +3330,21 @@ namespace
         {
             // Fixed-function texture stages have no shader identity to learn.
             // Require both the liquid geometry and a matching patch-W mip.
-            if (fvf == 0x212 && nv == 81 && WaterTextureIsWater(dev, true))
-                return kWater;
+            // The grid is the map's liquid whatever the texture's source, so its colour is enough to tell water from
+            // lava and slime, as for a building's (2026-12-26). Until then only patch-W's textures were taken.
+            if (grid)
+            {
+                const bool patch = WaterTextureIsWater(dev, true);
+                if (patch || WaterTextureIsWater(dev))
+                {
+                    if (!patch && count)
+                        ++g_missNow[kMissNoShader];
+                    return kWater;
+                }
+                if (count)
+                    ++g_missNow[kMissOther];
+                return kNotLiquid;
+            }
             if (fvf == 0x152 && WaterTextureIsWater(dev, true))
                 return kCityWater;
             return kNotLiquid;
@@ -3350,6 +3476,7 @@ namespace
         if (!g_inWorld)
             return g_oDrawIdxPrim(dev, prim, bvi, mvi, nv, si, pc);
         HookTimer timer;
+        SyncShaderAtWater(dev, nv);
         // The water's held chunks (water.cpp, WaterFlush): drawn before the first draw after them that is not water.
         if (!g_inPass && WaterPending())
         {
@@ -3443,7 +3570,7 @@ namespace
         NoteLampDraw(dev, true, static_cast<UINT>(bvi) + mvi, nv);
         MaybeFireRays(dev);
         if (!g_inPass && !g_skyPhase && !g_worldEnded && WorldBegun() &&
-            TextProtectionTryCaptureDraw(dev, true, true, false, prim, bvi, mvi, nv, si, pc, nullptr, 0, nullptr, D3DFMT_UNKNOWN))
+            CaptureText(dev, true, true, false, prim, bvi, mvi, nv, si, pc, nullptr, 0, nullptr, D3DFMT_UNKNOWN))
             return S_OK;
         CountDraw(dev, "DrawIndexed", prim, pc, true, static_cast<UINT>(bvi) + mvi, nv);
         if (!g_inPass && !g_skyPhase && !g_worldEnded)
@@ -3481,7 +3608,7 @@ namespace
             WaterSplashEnd(dev);
             return hr;
         }
-        const LiquidKind liquid = WaterKind(dev, nv);
+        const LiquidKind liquid = WaterKind(dev, nv, true);
         const bool isWater = liquid == kWater || liquid == kCityWater;
         if (!g_inPass && !g_skyPhase && !g_worldEnded && (isWater || WaterProbing()))
             WaterProbeTexture(dev, "Indexed", nv, pc, g_frameDraws, isWater);
@@ -3565,7 +3692,7 @@ namespace
         NoteLampDraw(dev, false, 0, VertsForPrims(prim, pc), data, stride);
         MaybeFireRays(dev);
         if (!g_inPass && !g_skyPhase && !g_worldEnded && WorldBegun() &&
-            TextProtectionTryCaptureDraw(dev, true, false, true, prim, 0, 0, 0, 0, pc, data, stride, nullptr, D3DFMT_UNKNOWN))
+            CaptureText(dev, true, false, true, prim, 0, 0, 0, 0, pc, data, stride, nullptr, D3DFMT_UNKNOWN))
             return S_OK;
         CountDraw(dev, "DrawPrimitiveUP", prim, pc, false, 0, VertsForPrims(prim, pc), data);
         return g_oDrawPrimUP(dev, prim, pc, data, stride);
@@ -3584,7 +3711,7 @@ namespace
         NoteLampDraw(dev, true, mvi, nv, data, stride);
         MaybeFireRays(dev);
         if (!g_inPass && !g_skyPhase && !g_worldEnded && WorldBegun() &&
-            TextProtectionTryCaptureDraw(dev, true, true, true, prim, 0, mvi, nv, 0, pc, data, stride, idx, fmt))
+            CaptureText(dev, true, true, true, prim, 0, mvi, nv, 0, pc, data, stride, idx, fmt))
             return S_OK;
         CountDraw(dev, "DrawIndexedUP", prim, pc, true, 0, nv, data);
         return g_oDrawIdxPrimUP(dev, prim, mvi, nv, pc, idx, fmt, data, stride);

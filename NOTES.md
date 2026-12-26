@@ -4311,3 +4311,22 @@ Both from the same host, with the client's water in magenta and the boat's floor
   0x01; each water part skips it and the fill puts the screen copy back. In the water's own shader it did not fit in
   the 32 registers.
 - Side effect: at a hull or a pier near the camera, the water ends at the flat line and does not climb with the wave.
+
+## The game's water at some angles, again, and the cost of the spell sprites (2026-12-26)
+
+**The angles.** 0.23 did not fix it in the game (the owner's pairs of screenshots: same light, same shadows, no water of
+ours and no wet sand in one of each). So no water draw was recognised in those frames; the copies had not failed. The
+checks in `WaterKind` were each forced wrong in the host, just before the water: a shader set and then taken off by a
+state block, a switch to 2D and back, a copy of the screen, no pixel shader, depth writes on. 0.23 left all the water to
+the game in all five. Now the draw's own form (81 points, format 0x212, blended) counts for more than the flags: the
+device's shader is read there, water after an early world's end is still taken in the world's camera and target, and
+depth writes or a missing pixel shader no longer refuse it. Water taken after an early end has no fog or sun shadow of
+ours. Which of these the client reaches is not known: `ReportWaterMiss` logs it. Ruled out by reading the client: the
+far terrain's projection (0x6841A0) is a perspective one.
+
+**Names.** `TextProtectionTryCaptureDraw` switched the render target through our own hook, which took it for the world's
+end. Only without MSAA. It now runs as a pass of ours (`CaptureText`).
+
+**The sprites.** `GlowCentre` locked the client's dynamic vertex buffer with READONLY alone, so DXVK waited for the GPU,
+up to 48 times a frame: 3.9 to 13 ms in the host with 60 sprites. NOOVERWRITE goes with it for dynamic buffers. The
+colour test comes before the read. Same 480 sightings as before, value for value.

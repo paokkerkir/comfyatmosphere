@@ -1,14 +1,14 @@
-# ComfyAtmosphere 0.23 for WoW 1.12.1
+# ComfyAtmosphere 0.23.1 for WoW 1.12.1
 
 ComfyAtmosphere adds volumetric light, fog, sun rays, real-time shadows, ambient occlusion, lamp glow, animated grass, weather, clouds and water to the 32-bit World of Warcraft client. The DLL renders the effects. The companion addon provides the settings window, presets and chat commands.
 
-**Release 0.23 · 26 December 2026**  
+**Release 0.23.1 · 26 December 2026**  
 This branch targets OctoWoW build 5875 with VanillaFixes and Direct3D 9 through DXVK. It includes [Ildourol's changes through 24 December](https://github.com/Ildourol/comfyatmosphere/commits/dev), local NVIDIA MSAA and renderer changes alongside upstream [Darker Nights](https://github.com/aloofbit/comfyatmosphere/commit/40f4ece8082ac1adb01e07822f47da219e9bc65e) and [indoor shadow and preset fixes](https://github.com/aloofbit/comfyatmosphere/commit/5ef054800b640e62b7f5748233826cbd42b660a9). Upstream release downloads may differ from this build.
 
 > **Live graphics changes**  
 > 0.23 fixes the crash that could close WoW when a setting restarted graphics during play, such as MSAA. The fix passed a standalone test with the real DLL, DXVK and RivaTuner's overlay. It is not yet confirmed in game.
 
-[0.23 release notes](RELEASE.md)
+[0.23.1 release notes](RELEASE.md)
 
 [![Lamp lighting in Duskwood](media/lamps-night.gif)](media/lamps-night.mp4)
 
