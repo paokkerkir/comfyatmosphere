@@ -4283,3 +4283,31 @@ to Booty Bay. Three causes, found in this order.
 
 Tried on the way and left out: Leaves off, Shadow Softness 2 and `modelGap` 0.6 changed nothing. Not measured yet: the
 frame time while a ship sails near, and whether the hull, now a model while it moves, takes the foam round objects.
+
+## The graphics restart that closed WoW (2026-12-26)
+
+A live restart (MSAA, any setting that needs one) closed WoW with no crash report. Outside the game: a host program that
+loads the real d3d9.dll and comfyatmos.dll, makes the device at seven sample counts in turn and draws a world. With the
+client's old device still referenced as the new one was made, the DLL's runs ended at the first restart, in
+`vulkan-1.dll` ("vkQueueSubmit: Invalid queue"); without the DLL the same runs passed. The caller was RTSSHooks.dll.
+
+- `hook = 0` passed. With every effect off it still crashed, so no effect was the cause.
+- The attach was then stopped after each step. Making the probe device and destroying it, with no hook in place, was
+  enough. Keeping it, or never making it, passed.
+- The probe device now lives until the game ends (`g_probeDev`). About 48 MB of address space.
+
+What holds the game's old device in the client was not found. Not yet run in the game.
+
+## Water over a boat's floor, and the game's water at some angles (2026-12-26)
+
+Both from the same host, with the client's water in magenta and the boat's floor in red, counted in pixels.
+
+- **The angles.** The sky phase (`IsCloudDraw`) waits for the sky dome, up to 48 draws. With no dome seen, the first water
+  chunks were inside it and went to the client: 35 of 144 views showed magenta. Liquid and ground draws now end the
+  phase: 0 of 144. The body mask starts with the world, so it was missing in the same views.
+- **The boat.** The swell knows only the map's depth. A floor 0.3 yards over the flat water was dry or flooded by the
+  wave's phase. 0.22's fill also ignored the stencil, where 0.21 left a model's first 0.15 yards dry. `StaysDry` marks
+  what is not ground, in water over 0.75 yards deep, over the flat water or a floor to 0.15 under it, in stencil bit
+  0x01; each water part skips it and the fill puts the screen copy back. In the water's own shader it did not fit in
+  the 32 registers.
+- Side effect: at a hull or a pier near the camera, the water ends at the flat line and does not climb with the wave.

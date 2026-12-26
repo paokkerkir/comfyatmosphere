@@ -1,14 +1,14 @@
-# ComfyAtmosphere 0.22 for WoW 1.12.1
+# ComfyAtmosphere 0.23 for WoW 1.12.1
 
 ComfyAtmosphere adds volumetric light, fog, sun rays, real-time shadows, ambient occlusion, lamp glow, animated grass, weather, clouds and water to the 32-bit World of Warcraft client. The DLL renders the effects. The companion addon provides the settings window, presets and chat commands.
 
-**Release 0.22 · 23 December 2026**  
-This branch targets OctoWoW build 5875 with VanillaFixes and Direct3D 9 through DXVK. It includes local NVIDIA MSAA and renderer changes alongside upstream [Darker Nights](https://github.com/aloofbit/comfyatmosphere/commit/40f4ece8082ac1adb01e07822f47da219e9bc65e) and [indoor shadow and preset fixes](https://github.com/aloofbit/comfyatmosphere/commit/5ef054800b640e62b7f5748233826cbd42b660a9). Upstream release downloads may differ from this build.
+**Release 0.23 · 26 December 2026**  
+This branch targets OctoWoW build 5875 with VanillaFixes and Direct3D 9 through DXVK. It includes [Ildourol's changes through 24 December](https://github.com/Ildourol/comfyatmosphere/commits/dev), local NVIDIA MSAA and renderer changes alongside upstream [Darker Nights](https://github.com/aloofbit/comfyatmosphere/commit/40f4ece8082ac1adb01e07822f47da219e9bc65e) and [indoor shadow and preset fixes](https://github.com/aloofbit/comfyatmosphere/commit/5ef054800b640e62b7f5748233826cbd42b660a9). Upstream release downloads may differ from this build.
 
 > **Live graphics changes**  
-> **Known issue in 0.22** — Applying a different MSAA level while playing can close WoW with the DLL installed. This happens through both `/atmos` → Display and WoW’s video settings. Effects work with MSAA already enabled at startup. Avoid changing MSAA during play.
+> 0.23 fixes the crash that could close WoW when a setting restarted graphics during play, such as MSAA. The fix passed a standalone test with the real DLL, DXVK and RivaTuner's overlay. It is not yet confirmed in game.
 
-[Cumulative 0.22 release notes](RELEASE.md)
+[0.23 release notes](RELEASE.md)
 
 [![Lamp lighting in Duskwood](media/lamps-night.gif)](media/lamps-night.mp4)
 
@@ -29,7 +29,7 @@ To disable effects temporarily, clear **Atmosphere Effects**. To unload the DLL 
 | Client | OctoWoW, WoW 1.12.1 build 5875, Win32 |
 | Graphics setup | DXVK 3.2.1-1-gplasync, GeForce RTX 4080, native NVIDIA vendor ID |
 | MSAA enabled at startup | Effects confirmed in game. Standalone DXVK shader readback also matched drawn depth at 2×, 4× and 8×. |
-| Changing sample count while playing | Confirmed crash on Apply through either settings panel. Investigation with logging is planned. |
+| Changing sample count while playing | Crash found and fixed in 0.23. Tested outside the game between 1×, 2×, 4× and 8×. Not yet confirmed in game. |
 | Other GPUs and DXVK builds | Support depends on their depth formats and resolve capabilities. |
 
 Leave `[depth] enabled = 1` and `dxvkResolve = 1` for NVIDIA MSAA. Remove `d3d9.customVendorId = 1002` if you added it for this mod. No vendor override or custom DXVK build is required on the setup above.
@@ -44,6 +44,8 @@ The DLL recognizes ordinary water and matching patch-W lake, ocean and river tex
 
 In Alah'Thalas, parts of the shoreline showed the original texture through gaps in the displaced surface. Version 0.22 draws the original liquid triangles again with zero displacement and a custom shader. A strict depth test protects waves and foreground geometry already drawn. This pass uses the scene colour, animated normals, light absorption and sky reflection without the map's wet-cell mask. The gap is confirmed fixed in game.
 
+Objects standing in deep water stay dry above the still waterline, and so do floors up to 0.15 yards below it. The swell no longer floods a small boat.
+
 [![Sun shadows and lanterns on a harbour walkway](media/harbour-shadows.gif)](media/harbour-shadows.mp4)
 
 ## Release defaults
@@ -52,7 +54,7 @@ The supplied INI starts on server time. Lamp glow is 10 out of 100. Water bright
 
 ### Ambient occlusion
 
-Screen-space ambient occlusion (SSAO) is now included in the main 0.22 DLL and addon. It was confirmed working in game. Open `/atmos`, choose **Shadows** and scroll to **Ambient Occlusion**. The checkbox preserves the sliders. Changes apply immediately without a graphics restart.
+Screen-space ambient occlusion (SSAO) is now included in the DLL and addon. It was confirmed working in game. Open `/atmos`, choose **Shadows** and scroll to **Ambient Occlusion**. The checkbox preserves the sliders. Changes apply immediately without a graphics restart.
 
 SSAO darkens contacts and corners using nearby visible surfaces. It reconstructs normals from world depth and fades out with distance. It uses the sun-shadow pass and its resolved depth, skips sky and detected custom water, and runs before the UI. Keep **Volumetric Light** and **Sun Shadows** enabled. SSAO requires no ShadowMaps files.
 

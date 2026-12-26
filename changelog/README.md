@@ -3,6 +3,11 @@
 One file for each big change, named `date-short-description.md`. A file says what changed, why, and which
 controls it adds. The reasoning and the measurements are in `NOTES.md`, one section for each problem.
 
+## 2026-12-26
+
+- [0.23 release notes](2026-12-26-release-0.23.md): the crash on a graphics restart, water on a boat's floor, the game's
+  water showing from some angles, and Ildourol's work of 23 and 24 December.
+
 ## 2026-12-23
 
 - [0.22 release notes](2026-12-23-release-0.22.md) combine all five published releases and local changes, including SSAO, the water fix, white flash investigation and open MSAA crash.
