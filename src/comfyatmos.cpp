@@ -3061,17 +3061,33 @@ namespace
         return ok;
     }
 
+    // The client's liquid by its form alone (see WaterKind): never part of the sky.
+    bool IsLiquidForm(IDirect3DDevice9* dev, UINT nv)
+    {
+        if (g_vshader)
+            return false;
+        DWORD blend = 0, fvf = 0;
+        dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &blend);
+        if (!blend)
+            return false;
+        dev->lpVtbl->GetFVF(dev, &fvf);
+        return (fvf == 0x212 && nv == 81) || (fvf == 0x152 && WaterTextureIsWater(dev));
+    }
+
     bool IsCloudDraw(IDirect3DDevice9* dev, D3DPRIMITIVETYPE prim, UINT pc, UINT first, UINT nv)
     {
         if (!g_skyPhase || g_inPass || SmallViewport(dev))   // the portrait: the sky has not been drawn yet
             return false;
         DWORD zwrite = 1;
         dev->lpVtbl->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zwrite);
+        // Liquid ends the sky (2026-12-26). With no sky dome seen, a view with few draws before the water kept the
+        // first water chunks inside the sky phase: they were not taken for water, and the game's own showed.
+        const bool liquid = !zwrite && IsLiquidForm(dev, nv);
         // Ignore weapon swaps before the sky. A missing dome must not extend the sky
         // past the draw limit on depth writes while a blended draw would end it.
         if (zwrite && !g_skyGradSeen && !g_skySunSeen && g_frameDraws < kSkyDrawLimit)
             return false;
-        if (zwrite || g_frameDraws >= kSkyDrawLimit)
+        if (zwrite || liquid || g_frameDraws >= kSkyDrawLimit)
         {
             g_skyPhase = false;
             // A sky with no cloud layer (clouds.cpp): ours at its end, before the world (when layer == 1).
