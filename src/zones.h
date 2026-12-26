@@ -14,12 +14,15 @@ struct ZoneLook
     float       clarity = 1.0f, waves = 1.0f;
     float       cloudCover = 1.0f, cloudThickness = 1.0f;
     float       cloudDetail = 1.0f, cloudPuff = 0.0f;   // from the table only
+    float       cloudBrightness = 1.0f, cloudSpeed = 1.0f, cloudWeather = 1.0f;
+    float       cloudSkyTint = -1.0f;                    // below 0: Sky Tint, the slider
+    std::string preset;                                  // the INI's [Preset:...] it takes part in, or empty
 };
 
 void ZonesFrameEnd();      // once a frame at Present, in the world, after the weather
 void ZonesLeaveWorld();    // the next frame starts at its zone's values, without a fade
 int  ZoneCurrent();        // the zone the values are for, 0 before one is known
-ZoneLook ZoneLookOf(int id, bool withIni);   // built in, and with the INI's [Zone:id] on top
+ZoneLook ZoneLookOf(int id, bool withIni);   // the table and [Preset:...], and with the INI's [Zone:id] on top
 
 // The water. Each leaves its input as it is with zone water off, or in a zone without values of its own.
 void  ZoneWaterColour(float deep[3], float absorb[3]);   // absorb: a yard, before Water Clarity divides it
@@ -34,7 +37,7 @@ float ZoneCloudCover(float cover);
 float ZoneCloudOpacity(float opacity);
 float ZoneCloudSoftness(float softness);
 float ZoneCloudPuffiness(float puffiness);
-float ZoneCloudPresetShare();   // 1: the cloud preset's coverageAdd in full, 0: the profile stands in for it
+
 
 // The wind. dir points where it blows to, x north and y west; strength 1 is a breeze.
 bool  WindLive(float dir[2], float& strength);

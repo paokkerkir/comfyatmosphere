@@ -3264,10 +3264,12 @@ namespace
     // Water the checks below used to leave to the game (2026-12-26, the owner: a small turn of the camera and the
     // game's own water shows). Each was one flag of ours against what the device was really set to, and one wrong
     // flag took all the water of the frame. Counted by reason, and logged a few times, to say which it was.
-    enum WaterMiss { kMissShader, kMissEnded, kMissDepthWrite, kMissNoShader, kMissSky, kMissOther, kMissCount };
+    enum WaterMiss { kMissShader, kMissEnded, kMissDepthWrite, kMissNoShader, kMissSky, kMissOther, kMissCamera,
+                     kMissTarget, kMissNotDrawn, kMissCount };
     const char* const kMissName[kMissCount] = {
         "a vertex shader was noted that the device no longer had", "the world had been taken as finished",
-        "depth writes were on", "no pixel shader was bound", "the sky phase was still on", "not recognised" };
+        "depth writes were on", "no pixel shader was bound", "the sky phase was still on", "not recognised",
+        "the camera noted was not the device's", "the target was not the world's", "our water was not ready" };
     unsigned g_missNow[kMissCount] = {};
     unsigned g_missLogged[kMissCount] = {};
     double   g_missNext[kMissCount] = {};
@@ -3284,15 +3286,39 @@ namespace
             g_missNext[k] = Now() + 5.0;
             Log("water: frame %llu, %u water draws where %s: %s. %u draws, world ended by \"%s\" after %u",
                 static_cast<unsigned long long>(g_frame), n, kMissName[k],
-                k == kMissSky || k == kMissOther ? "left to the game" : "drawn as ours all the same", g_frameDraws,
+                k == kMissSky || k == kMissOther || k == kMissTarget || k == kMissNotDrawn ? "left to the game"
+                                                                                           : "drawn as ours all the same",
+                g_frameDraws,
                 g_worldEnded ? g_worldEndWhy : "nothing", g_worldEnded ? g_worldEndDraw : 0u);
         }
     }
 
-    // Before anything else looks at a draw: the shader the device has, where the hook's note of it says otherwise.
-    void SyncShaderAtWater(IDirect3DDevice9* dev, UINT nv)
+    // Before anything else looks at a draw: what the device has, where the hooks' notes of it say otherwise. A state
+    // block puts shaders and matrices back without passing our hooks. Another DLL's sprites do that in the middle of the
+    // world: a flat projection, a few draws, the block applied. The notes then held the sprite's matrices, and all the
+    // water was refused as 2D, or drawn by the sprite's camera, off the screen (2026-12-26).
+    void SyncAtWater(IDirect3DDevice9* dev, UINT nv)
     {
-        if (!g_vshader || g_inPass || !IsWaterGrid(dev, nv))
+        if (g_inPass || !IsWaterGrid(dev, nv))
+            return;
+        const struct { D3DTRANSFORMSTATETYPE state; D3DMATRIX* note; } kNotes[] = {
+            { D3DTS_WORLD, &g_world }, { D3DTS_VIEW, &g_viewAll }, { D3DTS_PROJECTION, &g_projAll } };
+        bool stale = false;
+        for (const auto& n : kNotes)
+        {
+            D3DMATRIX m;
+            if (FAILED(dev->lpVtbl->GetTransform(dev, n.state, &m)) || memcmp(&m, n.note, sizeof(m)) == 0)
+                continue;
+            *n.note = m;
+            SunSetTransform(n.state, &m);
+            stale = true;
+        }
+        if (stale)
+        {
+            ++g_missNow[kMissCamera];
+            g_lastPersp = fabsf(g_projAll.m[2][3] - 1.0f) < 1e-3f && fabsf(g_projAll.m[3][3]) < 1e-3f;
+        }
+        if (!g_vshader)
             return;
         IDirect3DVertexShader9* vs = nullptr;
         if (FAILED(dev->lpVtbl->GetVertexShader(dev, &vs)))
@@ -3329,8 +3355,14 @@ namespace
         }
         if (g_worldEnded)
         {
-            if (!grid || !WaterAfterEnd(dev))
+            if (!grid)
                 return kNotLiquid;
+            if (!WaterAfterEnd(dev))
+            {
+                if (count)
+                    ++g_missNow[kMissTarget];
+                return kNotLiquid;
+            }
             if (count)
                 ++g_missNow[kMissEnded];
         }
@@ -3345,7 +3377,11 @@ namespace
             if (known)
                 known->lpVtbl->Release(known);
             if (!known || !g_waterPs.count(known))
+            {
+                if (grid && count)
+                    ++g_missNow[kMissOther];
                 return kNotLiquid;
+            }
             if (count)
                 ++g_missNow[kMissDepthWrite];
             return kWater;
@@ -3507,7 +3543,7 @@ namespace
         if (!g_inWorld)
             return g_oDrawIdxPrim(dev, prim, bvi, mvi, nv, si, pc);
         HookTimer timer;
-        SyncShaderAtWater(dev, nv);
+        SyncAtWater(dev, nv);
         // The water's held chunks (water.cpp, WaterFlush): drawn before the first draw after them that is not water.
         if (!g_inPass && WaterPending())
         {
@@ -3695,6 +3731,8 @@ namespace
                 g_inPass = true;
                 WaterAfterDraw(dev, chunk, g_oDrawIdxPrim);
                 g_inPass = false;
+                if (WaterWanted() && !WaterPending())
+                    ++g_missNow[kMissNotDrawn];
                 if (g_hookTiming)
                     BenchCpuAddTicks(kCpuWater, (w1 - w0) + (__rdtsc() - w2));
                 return hr;

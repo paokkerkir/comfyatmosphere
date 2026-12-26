@@ -206,7 +206,7 @@ namespace
     {
         wchar_t buf[64] = {};
         GetPrivateProfileStringW(sec, key, L"", buf, 64, ini);
-        return buf[0] ? static_cast<float>(_wtof(buf)) : dflt;
+        return buf[0] && buf[0] != L';' ? static_cast<float>(_wtof(buf)) : dflt;
     }
 
     void LoadZonePresets(CloudSettings& cl, const wchar_t* ini)
@@ -290,6 +290,10 @@ namespace
             o.waves          = read(L"Waves", 0.0f, 3.0f);
             o.cloudCover     = read(L"CloudCover", 0.0f, 3.0f);
             o.cloudThickness = read(L"CloudThickness", 0.0f, 3.0f);
+            o.cloudBrightness = read(L"CloudBrightness", 0.0f, 4.0f);
+            o.cloudSpeed      = read(L"CloudSpeed", 0.0f, 10.0f);
+            o.cloudSkyTint    = read(L"CloudSkyTint", 0.0f, 2.0f);
+            o.cloudWeather    = read(L"CloudWeather", 0.05f, 10.0f);
             z.overrides.push_back(std::move(o));
         }
     }
@@ -473,11 +477,11 @@ void LoadSettings(const wchar_t* ini)
     cl.wxJumpWindow   = Clamp(GetF(kClouds, L"wxJumpWindow",   cl.wxJumpWindow,   ini), 0.05f, 5.0f);
     cl.wxLog          = GetB(kClouds, L"wxLog",          cl.wxLog,          ini);
 
-    cl.zonePresets    = GetB(kClouds, L"zonePresets",    cl.zonePresets,    ini);
+
     cl.zoneBlendSpeed = Clamp(GetF(kClouds, L"zoneBlendSpeed", cl.zoneBlendSpeed, ini), 0.005f, 5.0f);
     cl.zoneDarkenBlendSpeed   = Clamp(GetF(kClouds, L"zoneDarkenBlendSpeed",   cl.zoneBlendSpeed, ini), 0.005f, 5.0f);
     cl.zoneSpeedBlendSpeed    = Clamp(GetF(kClouds, L"zoneSpeedBlendSpeed",    cl.zoneBlendSpeed, ini), 0.005f, 5.0f);
-    cl.zoneCoverageBlendSpeed = Clamp(GetF(kClouds, L"zoneCoverageBlendSpeed", cl.zoneBlendSpeed, ini), 0.005f, 5.0f);
+
     cl.zoneTintMixBlendSpeed  = Clamp(GetF(kClouds, L"zoneTintMixBlendSpeed",  cl.zoneBlendSpeed, ini), 0.005f, 5.0f);
     cl.zoneWeatherBlendSpeedMultBlendSpeed = Clamp(GetF(kClouds, L"zoneWeatherBlendSpeedMultBlendSpeed", cl.zoneBlendSpeed, ini), 0.005f, 5.0f);
     cl.areaLog        = GetB(kClouds, L"areaLog",   cl.areaLog,   ini);
@@ -511,7 +515,12 @@ void LoadSettings(const wchar_t* ini)
     s.zones.water         = GetB(L"zones", L"water", s.zones.water, ini);
     s.zones.waterStrength = Clamp(GetF(L"zones", L"waterStrength", s.zones.waterStrength, ini), 0.0f, 1.0f);
     s.zones.waves         = GetB(L"zones", L"waves", s.zones.waves, ini);
-    s.zones.clouds        = GetB(L"zones", L"clouds", s.zones.clouds, ini);
+    // One switch since 0.25. An INI from before has [clouds] zonePresets too, on as shipped where [zones] clouds was
+    // off: on if either is. A value set with /atmos counts alone.
+    s.zones.clouds = GetB(L"zones", L"clouds", s.zones.clouds, ini);
+    const int oldSwitch = static_cast<int>(GetPrivateProfileIntW(kClouds, L"zonePresets", -1, ini));
+    if (oldSwitch >= 0 && !ConfigOverrides().count("zones.clouds"))
+        s.zones.clouds = oldSwitch != 0 || GetPrivateProfileIntW(L"zones", L"clouds", 0, ini) != 0;
     LoadZoneOverrides(s.zones, ini);
     s.wind.enabled  = GetB(L"wind", L"enabled", s.wind.enabled, ini);
     s.wind.strength = Clamp(GetF(L"wind", L"strength", s.wind.strength, ini), 0.0f, 2.0f);

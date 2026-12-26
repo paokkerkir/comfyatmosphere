@@ -363,12 +363,12 @@ float4 main(I i) : COLOR
     // Smoothed zone preset state
     float                   g_zoneDarken              = 1.0f;
     float                   g_zoneSpeedMult           = 1.0f;
-    float                   g_zoneCoverageAdd         = 0.0f;
+
     float                   g_zoneTintMix             = 0.40f;
     float                   g_zoneWeatherBlendSpeedMult = 1.0f;
     bool                    g_zoneTintInit            = false;
     int                     g_lastAreaId              = -1;
-    int                     g_lastPresetIdx           = -1;
+
 
     template <typename T> void SafeRelease(T*& p)
     {
@@ -788,8 +788,7 @@ float4 main(I i) : COLOR
         float tmp[3];
         Lerp3(dayLit, sunsetLit, warm, tmp);
         Lerp3(tmp, nightLit, night, lit);
-        const float dk = cl.zonePresets ? g_zoneDarken : 1.0f;
-        const float dim = cl.brightness * (1.0f - 0.5f * rain) * dk;
+        const float dim = cl.brightness * (1.0f - 0.5f * rain) * g_zoneDarken;
         for (int i = 0; i < 3; ++i) lit[i] *= dim;
 
         DWORD fogCol = 0;
@@ -835,7 +834,7 @@ float4 main(I i) : COLOR
             const float m = std::max({ T[0], T[1], T[2], 1e-3f });
             const float nb = cl.nightBrightness;
             const float bright = nb + (1.0f - nb) * Smooth(cl.skyLumNight, cl.skyLumDay, lum);
-            const float mix = cl.zonePresets ? g_zoneTintMix : cl.tintMix;
+            const float mix = g_zoneTintMix;
             for (int i = 0; i < 3; ++i)
             {
                 const float tn = T[i] / m;
@@ -858,8 +857,7 @@ float4 main(I i) : COLOR
             }
         }
 
-        const float zdk = cl.zonePresets ? g_zoneDarken : 1.0f;
-        const float dk = (1.0f - (1.0f - cl.rainDarken) * rain) * zdk;
+        const float dk = (1.0f - (1.0f - cl.rainDarken) * rain) * g_zoneDarken;
         for (int i = 0; i < 3; ++i) { lit[i] *= dk; sh[i] *= dk; }
     }
 
@@ -879,13 +877,6 @@ float4 main(I i) : COLOR
         return 0.0f;
     }
 
-    int FindPresetForArea(const CloudSettings& cl, int areaId)
-    {
-        for (size_t p = 0; p < cl.presets.size(); ++p)
-            for (int id : cl.presets[p].areaIds)
-                if (id == areaId) return static_cast<int>(p);
-        return -1;
-    }
 
     float StepToward(float cur, float target, float maxStep)
     {
@@ -1037,8 +1028,7 @@ float4 main(I i) : COLOR
         const float lcCoverage = ZoneCloudCover(lc.coverage);   // the zone's profile; rain closes the sky all the same
         const float rainCovTarget = (lc.rainCoverage >= 0.0f) ? lc.rainCoverage : lc.coverage + (cl.rainCoverage - cl.layer1.coverage);
         const float rainOpaTarget = (lc.rainOpacity >= 0.0f) ? lc.rainOpacity : lc.opacity + (cl.rainOpacity - cl.layer1.opacity);
-        const float covAdd = cl.zonePresets ? g_zoneCoverageAdd * ZoneCloudPresetShare() : 0.0f;
-        const float covBase = lcCoverage + (rainCovTarget - lcCoverage) * g_rainBlend + covAdd;
+        const float covBase = lcCoverage + (rainCovTarget - lcCoverage) * g_rainBlend;
         const float cov = std::clamp(covBase, 0.0f, 1.0f);
         const float lcOpacity = ZoneCloudOpacity(lc.opacity);
         float opa = lcOpacity + (rainOpaTarget - lcOpacity) * g_rainBlend;
@@ -1133,7 +1123,7 @@ float4 main(I i) : COLOR
             WindCloudDrift(drift);   // what the shared wind has added (zones.cpp)
         const double now = UtcSeconds();
         const double shapeClock = cl.style == 1 && g_sky2ShapeClock > 0.0
-            ? g_sky2ShapeClock : now + (cl.zonePresets ? g_style0Offset : 0.0);
+            ? g_sky2ShapeClock : now + g_style0Offset;
 
         if (g_atlas && (cl.style == 0 || (cl.shapesOn && cl.shapes > 0.0f) || cl.testShape >= 0))
             FindShapes(cl, cam, shapeClock, wind, drift, rain, view, g_shapes);
@@ -1146,8 +1136,7 @@ float4 main(I i) : COLOR
         float wowLit[3] = {}, wowShade[3] = {};
         ComputeWowColors(cl, sun, g_rainBlend, wowLit, wowShade);
 
-        const float covAdd = cl.zonePresets ? g_zoneCoverageAdd * ZoneCloudPresetShare() : 0.0f;
-        const float clearCover = std::clamp(ZoneCloudCover(cl.cover) + covAdd, 0.0f, 1.0f);
+        const float clearCover = std::clamp(ZoneCloudCover(cl.cover), 0.0f, 1.0f);
         const float layerCover = clearCover + (1.5f - clearCover) * g_overcast;
         const bool drawClassic = (layerCover > 0.0f && cl.opacity > 0.0f) || !g_shapes.empty() || cl.debug != 0 || cl.testMode;
 
@@ -1155,9 +1144,9 @@ float4 main(I i) : COLOR
         {
             const int shapes = static_cast<int>(g_shapes.size());
             Log("clouds: style=%d layers=1%s%s renderScale=%.2f shapes=%d/%d rain=%.2f (wow=%.2f) "
-                "zoneDarken=%.2f zoneSpeed=%.2f zoneCovAdd=%.2f",
+                "zoneDarken=%.2f zoneSpeed=%.2f",
                 cl.style, cl.layer2.enabled ? "+2" : "", cl.layer3.enabled ? "+3" : "", cl.renderScale,
-                shapes, CloudShapesCount(), g_overcast, g_rainBlend, g_zoneDarken, g_zoneSpeedMult, g_zoneCoverageAdd);
+                shapes, CloudShapesCount(), g_overcast, g_rainBlend, g_zoneDarken, g_zoneSpeedMult);
             Log("clouds: sun (%.2f %.2f %.2f) classicLit (%.2f %.2f %.2f) wowLit (%.2f %.2f %.2f) wowShade (%.2f %.2f %.2f)",
                 sun[0], sun[1], sun[2], classicLit[0], classicLit[1], classicLit[2],
                 wowLit[0], wowLit[1], wowLit[2], wowShade[0], wowShade[1], wowShade[2]);
@@ -1429,33 +1418,30 @@ void CloudsFrameEnd()
 
     // WoW-Clouds style 1 linear weather blend
     const float wowTarget = (wtype >= 1 && wtype <= 3 && wgrade >= cl.wxIntensityMin) ? 1.0f : 0.0f;
-    const float wxStep = cl.rainBlendSpeed * (cl.zonePresets ? g_zoneWeatherBlendSpeedMult : 1.0f) * dt;
+    const float wxStep = cl.rainBlendSpeed * g_zoneWeatherBlendSpeedMult * dt;
     g_rainBlend = StepToward(g_rainBlend, wowTarget, wxStep);
 
-    // Zone presets by AreaId
+    // The zone's own brightness, speed, tint and weather (zones.cpp). Its cover and thickness are eased there.
     const int areaId = ClientAreaId();
     if (cl.areaLog && (g_frame % 60) == 0)
         Log("clouds: [AREAID] frame=%lu areaId=%d", static_cast<unsigned long>(g_frame), areaId);
 
-    const int idx = (cl.zonePresets && areaId >= 0) ? FindPresetForArea(cl, areaId) : -1;
     g_lastAreaId = areaId;
-    g_lastPresetIdx = idx;
-
-    const float targetDarken   = (idx >= 0) ? cl.presets[idx].darken                : 1.0f;
-    const float targetSpeed    = (idx >= 0) ? cl.presets[idx].speedMult             : 1.0f;
-    const float targetCovAdd   = (idx >= 0) ? cl.presets[idx].coverageAdd           : 0.0f;
-    const float targetTintMix  = (idx >= 0) ? cl.presets[idx].tintMix               : cl.tintMix;
-    const float targetWxMult   = (idx >= 0) ? cl.presets[idx].weatherBlendSpeedMult : 1.0f;
+    const ZoneLook zone = g_cfg.zones.clouds ? ZoneLookOf(ZoneCurrent(), true) : ZoneLook();
+    const float targetDarken   = zone.cloudBrightness;
+    const float targetSpeed    = zone.cloudSpeed;
+    const float targetTintMix  = zone.cloudSkyTint >= 0.0f ? zone.cloudSkyTint : cl.tintMix;
+    const float targetWxMult   = zone.cloudWeather;
 
     g_zoneDarken                = StepToward(g_zoneDarken,              targetDarken,  cl.zoneDarkenBlendSpeed * dt);
     g_zoneSpeedMult             = StepToward(g_zoneSpeedMult,           targetSpeed,   cl.zoneSpeedBlendSpeed * dt);
-    g_zoneCoverageAdd           = StepToward(g_zoneCoverageAdd,         targetCovAdd,  cl.zoneCoverageBlendSpeed * dt);
+
     g_zoneTintMix               = StepToward(g_zoneTintMix,             targetTintMix, cl.zoneTintMixBlendSpeed * dt);
     g_zoneWeatherBlendSpeedMult = StepToward(g_zoneWeatherBlendSpeedMult, targetWxMult, cl.zoneWeatherBlendSpeedMultBlendSpeed * dt);
 
     float windDir[2], windNow = 1.0f;
     WindLive(windDir, windNow);   // the shared wind's strength speeds the Stylized layers too (zones.cpp)
-    const double animDt = static_cast<double>(dt) * cl.animationSpeed * (cl.zonePresets ? g_zoneSpeedMult : 1.0f) * windNow;
+    const double animDt = static_cast<double>(dt) * cl.animationSpeed * g_zoneSpeedMult * windNow;
     if (g_sky2ShapeClock == 0.0)
         g_sky2ShapeClock = UtcSeconds();
     g_sky2ShapeClock += animDt;
@@ -1466,9 +1452,8 @@ void CloudsFrameEnd()
 
     if (cl.presetLog && (g_frame % 60) == 0)
     {
-        const char* name = (idx >= 0) ? cl.presets[idx].name.c_str() : "(none)";
-        Log("clouds: [ZONEPRESET] areaId=%d preset=\"%s\" darken=%.3f speedMult=%.3f covAdd=%.3f tintMix=%.3f wxMult=%.3f",
-            areaId, name, g_zoneDarken, g_zoneSpeedMult, g_zoneCoverageAdd, g_zoneTintMix, g_zoneWeatherBlendSpeedMult);
+        Log("clouds: [ZONEPRESET] areaId=%d preset=\"%s\" darken=%.3f speedMult=%.3f cover=%.3f tintMix=%.3f wxMult=%.3f",
+            areaId, zone.preset.c_str(), g_zoneDarken, g_zoneSpeedMult, zone.cloudCover, g_zoneTintMix, g_zoneWeatherBlendSpeedMult);
     }
 }
 
@@ -1498,14 +1483,15 @@ void CloudsReset()
 void CloudsStatusText(char* out, size_t capacity)
 {
     const auto& cl = g_cfg.clouds;
-    const int idx = FindPresetForArea(cl, g_lastAreaId);
-    const char* preset = idx >= 0 ? cl.presets[idx].name.c_str() : "none";
+    const ZoneLook zone = ZoneLookOf(ZoneCurrent(), true);
     const char* source = nullptr;
     float grade = 0.0f;
     const int type = WeatherEffective(grade, source);
     const char* weather = type == 1 ? "Rain" : type == 2 ? "Snow" : type == 3 ? "Dust" : "Clear";
-    snprintf(out, capacity, "Area %d | Preset: %.48s%s\n%s %.0f%% (%s) | Cloud blend %.0f%%",
-        g_lastAreaId, preset, cl.zonePresets ? "" : " (disabled)", weather, grade * 100.0f,
+    snprintf(out, capacity, "%.40s (%d)%s%.40s\n%s %.0f%% (%s) | Cloud blend %.0f%%",
+        ZoneCurrent() > 0 ? zone.name.c_str() : "Zone not known yet", ZoneCurrent(),
+        zone.preset.empty() || !g_cfg.zones.clouds ? "" : " | Clouds: ",
+        g_cfg.zones.clouds ? zone.preset.c_str() : "", weather, grade * 100.0f,
         source ? source : "unknown", (cl.style == 1 ? g_rainBlend : g_overcast) * 100.0f);
 }
 
@@ -1513,11 +1499,9 @@ void CloudsProbe()
 {
     g_probe = true;
     const CloudSettings& cl = g_cfg.clouds;
-    const char* presetName = (g_lastPresetIdx >= 0 && g_lastPresetIdx < static_cast<int>(cl.presets.size()))
-        ? cl.presets[g_lastPresetIdx].name.c_str()
-        : "(none)";
+    const ZoneLook zone = ZoneLookOf(ZoneCurrent(), true);
     Log("clouds: areaId=%d preset=\"%s\" (%zu loaded) skyGrad=(%.3f %.3f %.3f valid=%d) dayness=%.2f",
-        g_lastAreaId, presetName, cl.presets.size(),
+        g_lastAreaId, zone.preset.c_str(), cl.presets.size(),
         g_skyVColor[0], g_skyVColor[1], g_skyVColor[2], g_skyVValid ? 1 : 0, g_dayness);
 }
 

@@ -4351,3 +4351,19 @@ From friends-graphics (kasperfriend), with the author's permission: the zone val
   rows by height for the draw and puts them back.
 - A build that failed part way left `bench.obj` with the old size of `Settings`, and the next incremental DLL crashed at
   the first frame. After a change to `config.h`, build in a new folder.
+
+## The water that disappeared, third time, and one set of zone clouds (2026-12-26)
+
+**The water.** 0.24 still lost all of ours at some angles, with nothing in the log. Two gaps, both forced in the host:
+a flat projection, or another view and world, set in the middle of the world and taken back by a state block. `Apply`
+does not pass `hkSetTransform`, so `g_viewAll` and `g_projAll` kept the sprite's matrices: `WaterAfterEnd` refused the
+water as 2D without counting it, or our water was drawn by the wrong camera, off the screen. 869204 pixels of the game's
+water in both, 0 now. `SyncAtWater` compares the notes with the device at each water draw. Every refusal of a water grid
+is now counted by `ReportWaterMiss`. The likely source in the game is a DLL that draws with D3DX sprites, such as
+UnitXP_SP3; not proven. The client's own water path (0x6816D0) does nothing that depends on the view.
+
+**The clouds.** `[clouds] zonePresets` and `[zones] clouds` were two switches for the same thing. `ZoneLookOf` now builds
+one look: the table, then the zone's `[Preset:...]`, then `[Zone:id]`. A preset's `CoverageAdd` becomes a factor of the
+first layer's cover, and only for zones whose table row has no clouds; other layers and rain differ slightly from
+before. An INI with the old switch: on if either is on. A save of Zone Clouds writes the old switch too, or it would
+turn the clouds back on.

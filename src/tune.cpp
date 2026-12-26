@@ -243,7 +243,6 @@ namespace
         { "clouds.celShading",   "BotW 3-Tone Cel Shading" },
         { "clouds.bandSoftness", "Cel Band Softness" },
         { "clouds.renderScale",  "Cloud Render Scale" },
-        { "clouds.zonePresets",  "Zone Cloud Presets" },
         { "clouds.dayTransparencyAmount", "Clear Day Transparency" },
         { "clouds.rainDarken",   "Weather Cloud Darkening" },
         { "clouds.tintMix",      "Sky Color Tint" },
@@ -434,7 +433,13 @@ namespace
             return s;
         };
 
-        for (const auto& kv : values)
+        // The switch Zone Clouds took over must not turn it back on (config.cpp).
+        std::map<std::string, std::string> all = values;
+        const auto clouds = all.find("zones.clouds");
+        if (clouds != all.end() && GetPrivateProfileIntW(L"clouds", L"zonePresets", -1, ConfigIniPath()) != static_cast<UINT>(-1))
+            all["clouds.zonePresets"] = std::string(clouds->second);
+
+        for (const auto& kv : all)
         {
             const size_t dot = kv.first.rfind('.');
             const std::string sec = kv.first.substr(0, dot), key = kv.first.substr(dot + 1);

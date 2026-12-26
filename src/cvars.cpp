@@ -60,6 +60,7 @@
 #include "timeofday.h"
 #include "tune.h"
 
+#include <algorithm>
 #include <deque>
 #include <string>
 
@@ -165,7 +166,7 @@ namespace
                 kShadowMidEvery, kShadowTerrainLeaves, kShadowHorizonDepth,
                 kAaMode, kAaQuality, kAaSharpen,
                 kCloudStyle, kCloudDome, kCloudCelShading, kCloudBandSoftness, kCloudRenderScale,
-                kCloudZonePresets, kCloudDayTrans, kCloudRainDarken, kCloudTintMix,
+                kCloudDayTrans, kCloudRainDarken, kCloudTintMix,
                 kCloudEvolve, kCloudDetail,
                 kCloudLayer2, kCloudLayer2Cover, kCloudLayer3, kCloudLayer3Cover,
                 kCloudHideOriginal, kCloudDynamicSun, kCloudDayEnabled, kCloudColorSource,
@@ -387,7 +388,6 @@ namespace
         "comfyCloudCelShading",
         "comfyCloudBandSoftness",
         "comfyCloudRenderScale",
-        "comfyCloudZonePresets",
         "comfyCloudDayTrans",
         "comfyCloudRainDarken",
         "comfyCloudTintMix",
@@ -791,7 +791,6 @@ namespace
         case kCloudCelShading:     snprintf(out, cap, "%d", s.clouds.celShading ? 1 : 0); break;
         case kCloudBandSoftness:   snprintf(out, cap, "%.0f", s.clouds.bandSoftness * 100.0f); break;
         case kCloudRenderScale:    snprintf(out, cap, "%.0f", s.clouds.renderScale * 100.0f); break;
-        case kCloudZonePresets:    snprintf(out, cap, "%d", s.clouds.zonePresets ? 1 : 0); break;
         case kCloudDayTrans:      snprintf(out, cap, "%.0f", s.clouds.dayTransparencyAmount * 100.0f); break;
         case kCloudRainDarken:     snprintf(out, cap, "%.0f", s.clouds.rainDarken * 100.0f); break;
         case kCloudTintMix:        snprintf(out, cap, "%.0f", s.clouds.tintMix * 100.0f); break;
@@ -1124,7 +1123,6 @@ namespace
             s.clouds.bandSoftness = Clamp(c[kCloudBandSoftness].value * 0.01f, 0.005f, 0.5f);
         }
         if (c[kCloudRenderScale].seen)    s.clouds.renderScale = Clamp(c[kCloudRenderScale].value * 0.01f, 0.25f, 1.0f);
-        if (c[kCloudZonePresets].seen)    s.clouds.zonePresets = (c[kCloudZonePresets].value != 0.0f);
         if (c[kCloudDayTrans].seen && c[kCloudDayTrans].changeSeq > 0)
         {
             const float amt = Clamp(c[kCloudDayTrans].value * 0.01f, 0.0f, 1.0f);
@@ -1208,7 +1206,6 @@ namespace
         collect(kCloudClearing, "clouds.clearing", live.clouds.clearing, g_base.clouds.clearing);
         collect(kCloudCutoutWidth, "clouds.cutoutWidth", live.clouds.cutoutWidth, g_base.clouds.cutoutWidth);
         collect(kCloudRenderScale, "clouds.renderScale", live.clouds.renderScale, g_base.clouds.renderScale);
-        collect(kCloudZonePresets, "clouds.zonePresets", live.clouds.zonePresets, g_base.clouds.zonePresets);
         collect(kCloudLayer2Cover, "cloudsLayer2.coverage", live.clouds.layer2.coverage, g_base.clouds.layer2.coverage);
         collect(kCloudLayer3Cover, "cloudsLayer3.coverage", live.clouds.layer3.coverage, g_base.clouds.layer3.coverage);
         collect(kCloudEvolve, "cloudsLayer1.evolve", live.clouds.layer1.evolve, g_base.clouds.layer1.evolve);
@@ -1241,68 +1238,10 @@ namespace
         return { "Cloud settings saved to comfyatmos.ini." };
     }
 
-    std::vector<std::string> ZoneTune(const char* args, bool& reloaded)
-    {
-        const int area = ClientAreaId();
-        const CloudZonePreset* preset = nullptr;
-        for (const auto& entry : g_base.clouds.presets)
-        {
-            for (int id : entry.areaIds)
-                if (id == area)
-                    preset = &entry;
-            if (preset)
-                break;
-        }
-        if (!preset)
-            return { "This area has no cloud preset. Assign it in comfyatmos.ini first." };
-
-        char fields[96];
-        snprintf(fields, sizeof(fields), "%.8g %.8g %.8g %.8g %.8g", preset->speedMult, preset->coverageAdd,
-            preset->darken, preset->tintMix, preset->weatherBlendSpeedMult);
-        unsigned revision = 2166136261u;
-        for (unsigned char ch : preset->name + " " + fields)
-            revision = (revision ^ ch) * 16777619u;
-        for (int id : preset->areaIds)
-            revision = (revision ^ static_cast<unsigned>(id)) * 16777619u;
-        if (!*args)
-            return { "cloud-zone " + std::to_string(area) + " " + std::to_string(revision) + " " +
-                fields + " " + preset->name };
-
-        int target = -1;
-        unsigned loadedRevision = 0;
-        float speed = 0, coverage = 0, darken = 0, tint = 0, weather = 0;
-        char extra[2];
-        if (sscanf_s(args, "%d %u %f %f %f %f %f %1s", &target, &loadedRevision, &speed, &coverage, &darken, &tint, &weather,
-                     extra, static_cast<unsigned>(sizeof(extra))) != 7 ||
-            !std::isfinite(speed) || !std::isfinite(coverage) || !std::isfinite(darken) ||
-            !std::isfinite(tint) || !std::isfinite(weather))
-            return { "Enter five numeric preset values." };
-        if (target != area)
-            return { "The area changed. Load the current preset before saving." };
-        if (loadedRevision != revision)
-            return { "The preset changed. Load it again before saving." };
-        WIN32_FILE_ATTRIBUTE_DATA current = {};
-        if (GetFileAttributesExW(ConfigIniPath(), GetFileExInfoStandard, &current) && ConfigIniChanged(current))
-            return { "The INI changed. Reload it and load the zone preset again before saving." };
-        const std::string prefix = "Preset:" + preset->name + ".";
-        std::map<std::string, std::string> values = {
-            { prefix + "SpeedMult", std::to_string(Clamp(speed, 0.0f, 10.0f)) },
-            { prefix + "CoverageAdd", std::to_string(Clamp(coverage, -1.0f, 1.0f)) },
-            { prefix + "Darken", std::to_string(Clamp(darken, 0.0f, 4.0f)) },
-            { prefix + "TintMix", std::to_string(Clamp(tint, 0.0f, 2.0f)) },
-            { prefix + "WeatherBlendSpeedMult", std::to_string(Clamp(weather, 0.05f, 10.0f)) },
-        };
-        std::string error;
-        if (!TuneWriteIni(values, error))
-            return { error };
-        LoadSettings(ConfigIniPath());
-        reloaded = true;
-        return { "cloud-zone-saved", "Saved cloud preset " + preset->name + " to comfyatmos.ini." };
-    }
-
     // The addon's zone editor (2026-12-26). "zonelook": the zone you are in, as
-    // "zone-look id deep tint absorb clarity waves cover thickness name", colours in hex or none, the rest in percent.
-    // "zonelook reset id" goes back to the built-in values, "zonelook id deep ... thickness" writes [Zone:id].
+    // "zone-look id deep tint absorb clarity waves cover thickness brightness speed skytint weather name", colours in
+    // hex or none, the rest in percent. "zonelook reset id" goes back to the built-in values, "zonelook id deep ...
+    // weather" writes what differs to [Zone:id].
     std::vector<std::string> ZoneLookTune(const char* args, bool& reloaded)
     {
         const int zone = ZoneCurrent();
@@ -1313,29 +1252,35 @@ namespace
             snprintf(t, sizeof(t), "%06X", static_cast<unsigned>(c));
             return c < 0 ? std::string("none") : std::string(t);
         };
-        const auto percent = [](float v) { return std::to_string(static_cast<int>(v * 100.0f + 0.5f)); };
+        constexpr int kNumbers = 8;
+        const struct { const char* key; float lo, hi; } kFields[kNumbers] = {
+            { "Clarity", 0.1f, 4.0f }, { "Waves", 0.0f, 3.0f }, { "CloudCover", 0.0f, 3.0f },
+            { "CloudThickness", 0.0f, 3.0f }, { "CloudBrightness", 0.0f, 4.0f }, { "CloudSpeed", 0.0f, 10.0f },
+            { "CloudSkyTint", 0.0f, 2.0f }, { "CloudWeather", 0.05f, 10.0f } };
+        const char* const kColours[3] = { "Deep", "Tint", "Absorb" };
+        const ZoneLook z = ZoneLookOf(zone, true);
+        const float shown[kNumbers] = { z.clarity, z.waves, z.cloudCover, z.cloudThickness, z.cloudBrightness, z.cloudSpeed,
+            z.cloudSkyTint < 0.0f ? g_cfg.clouds.tintMix : z.cloudSkyTint, z.cloudWeather };
+        const std::string shownColour[3] = { hex(z.deep), hex(z.tint), hex(z.absorb) };
+        const auto percent = [](float x) { return static_cast<int>(x * 100.0f + 0.5f); };
         if (!*args)
         {
-            const ZoneLook z = ZoneLookOf(zone, true);
-            return { "zone-look " + std::to_string(zone) + " " + hex(z.deep) + " " + hex(z.tint) + " " + hex(z.absorb) +
-                " " + percent(z.clarity) + " " + percent(z.waves) + " " + percent(z.cloudCover) + " " +
-                percent(z.cloudThickness) + " " + z.name };
+            std::string reply = "zone-look " + std::to_string(zone);
+            for (const std::string& c : shownColour)
+                reply += " " + c;
+            for (float x : shown)
+                reply += " " + std::to_string(percent(x));
+            return { reply + " " + z.name };
         }
         int id = 0;
-        float v[4] = {};
+        float v[kNumbers] = {};
         std::string colour[3];
-        if (sscanf_s(args, "reset %d", &id) == 1)
-        {
-            const ZoneLook b = ZoneLookOf(id, false);
-            colour[0] = hex(b.deep); colour[1] = hex(b.tint); colour[2] = hex(b.absorb);
-            v[0] = b.clarity * 100.0f; v[1] = b.waves * 100.0f;
-            v[2] = b.cloudCover * 100.0f; v[3] = b.cloudThickness * 100.0f;
-        }
-        else
+        const bool reset = sscanf_s(args, "reset %d", &id) == 1;
+        if (!reset)
         {
             char c[3][8] = {};
-            if (sscanf_s(args, "%d %7s %7s %7s %f %f %f %f", &id, c[0], 8u, c[1], 8u, c[2], 8u, &v[0], &v[1], &v[2],
-                         &v[3]) != 8)
+            if (sscanf_s(args, "%d %7s %7s %7s %f %f %f %f %f %f %f %f", &id, c[0], 8u, c[1], 8u, c[2], 8u, &v[0], &v[1],
+                         &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) != 4 + kNumbers)
                 return { "Enter a number in every zone field." };
             for (int i = 0; i < 3; ++i)
             {
@@ -1354,27 +1299,30 @@ namespace
         if (GetFileAttributesExW(ConfigIniPath(), GetFileExInfoStandard, &current) && ConfigIniChanged(current))
             return { "The INI changed. Reload it and load the zone again before saving." };
         const std::string prefix = "Zone:" + std::to_string(id) + ".";
-        const auto ratio = [](float p, float lo, float hi) {
-            char t[16];
-            snprintf(t, sizeof(t), "%.4g", Clamp(p * 0.01f, lo, hi));
-            return std::string(t);
-        };
-        const std::string name = ZoneLookOf(id, true).name;
-        std::map<std::string, std::string> values = {
-            { prefix + "Deep", colour[0] },
-            { prefix + "Tint", colour[1] },
-            { prefix + "Absorb", colour[2] },
-            { prefix + "Clarity", ratio(v[0], 0.1f, 4.0f) },
-            { prefix + "Waves", ratio(v[1], 0.0f, 3.0f) },
-            { prefix + "CloudCover", ratio(v[2], 0.0f, 3.0f) },
-            { prefix + "CloudThickness", ratio(v[3], 0.0f, 3.0f) },
-        };
+        // Only what was changed: the rest keeps following its [Preset:...] and the sliders. An empty value is an unset one.
+        std::map<std::string, std::string> values;
+        if (reset && std::none_of(g_cfg.zones.overrides.begin(), g_cfg.zones.overrides.end(),
+                                  [id](const ZoneOverride& o) { return o.id == id; }))
+            return { "zone-look-saved", "Nothing was changed." };
+        for (int i = 0; i < 3; ++i)
+            if (reset || _stricmp(colour[i].c_str(), shownColour[i].c_str()) != 0)
+                values[prefix + kColours[i]] = colour[i];
+        for (int i = 0; i < kNumbers; ++i)
+            if (reset || fabsf(v[i] - percent(shown[i])) > 0.01f)
+            {
+                char t[16] = "";
+                if (!reset)
+                    snprintf(t, sizeof(t), "%.4g", Clamp(v[i] * 0.01f, kFields[i].lo, kFields[i].hi));
+                values[prefix + kFields[i].key] = t;
+            }
+        if (values.empty())
+            return { "zone-look-saved", "Nothing was changed." };
         std::string error;
         if (!TuneWriteIni(values, error))
             return { error };
         LoadSettings(ConfigIniPath());
         reloaded = true;
-        return { "zone-look-saved", "Saved " + name + " to comfyatmos.ini." };
+        return { "zone-look-saved", (reset ? "Reset " : "Saved ") + z.name + " in comfyatmos.ini." };
     }
 
     // False when this is not the WoW.exe the addresses were found in, or [general] sliders = 0.
@@ -1640,8 +1588,7 @@ bool CVarsPoll()
                 lines = CloudTune(false, reloaded);
             else if (strcmp(command, "zonelook") == 0 || strncmp(command, "zonelook ", 9) == 0)
                 lines = ZoneLookTune(strlen(command) > 8 ? command + 9 : "", reloaded);
-            else if (strcmp(command, "zone") == 0 || strncmp(command, "zone ", 5) == 0)
-                lines = ZoneTune(strlen(command) > 4 ? command + 5 : "", reloaded);
+
             else
                 lines = TuneRun(command, reloaded);
             if (reloaded)

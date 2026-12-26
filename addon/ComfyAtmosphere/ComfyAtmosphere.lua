@@ -214,7 +214,6 @@ COMFYATMOSPHERE_CLOUD_DOME     = "Cloud Dome Curvature";
 COMFYATMOSPHERE_CLOUD_CEL      = "BotW 3-Tone Cel Shading";
 COMFYATMOSPHERE_CLOUD_BAND_SOFT = "Cel Band Softness";
 COMFYATMOSPHERE_CLOUD_RENDERSCALE = "Cloud Render Scale";
-COMFYATMOSPHERE_CLOUD_ZONE_PRESETS = "Zone Cloud Presets";
 COMFYATMOSPHERE_CLOUD_DAY_TRANS = "Clear Day Transparency";
 COMFYATMOSPHERE_CLOUD_RAIN_DARKEN = "Weather Cloud Darkening";
 COMFYATMOSPHERE_CLOUD_TINT_MIX = "Sky Color Tint";
@@ -2418,13 +2417,6 @@ local ENTRIES = {
 		numberLabels = 1,
 	},
 	{
-		name = "COMFYATMOSPHERE_CLOUD_ZONE_PRESETS",
-		desc = "Smoothly adapts cloud brightness, speed, and coverage per zone AreaId using [Preset:*] sections in comfyatmos.ini.",
-		type = "checkbutton",
-		cvar = "comfyCloudZonePresets",
-		dependency = { "comfyClouds", "1" },
-	},
-	{
 		name = "COMFYATMOSPHERE_CLOUD_DAY_TRANS",
 		desc = "Makes clear daytime clouds softer and more translucent while keeping night and stormy clouds opaque, in percent.",
 		type = "slider",
@@ -3069,7 +3061,7 @@ for _, setting in ipairs({
     { "comfyZoneWater", "Zone Water", "The water takes the zone's own colour and clarity: murky swamps, clear mountain lakes. Zones without their own, such as Turtle WoW's, keep the sky's colour until you tune them below." },
     { "comfyZoneWaterStrength", "Zone Water Strength", "How much of the zone's colour and clarity the water takes, in percent.", "comfyZoneWater", 100, 5 },
     { "comfyZoneWaves", "Zone Waves", "Calm ponds inland, rough water on open coasts. Multiplies Wave Height and the open water's foam." },
-    { "comfyZoneClouds", "Zone Clouds", "The clouds' cover and thickness follow the zone: few over deserts, heavy over mountains. Rain still closes the sky." },
+    { "comfyZoneClouds", "Zone Clouds", "The clouds follow the zone: their cover, thickness, brightness, speed and tint. Few over deserts, heavy over mountains. Rain still closes the sky. Replaces Cloud Zone Presets." },
     { "comfyWind", "Shared Wind", "One wind for the clouds, the fog, the grass, the sea and the rain. It gusts, turns slowly and rises in storms. While it is on, your clouds are your own: other players see theirs elsewhere." },
     { "comfyWindStrength", "Wind Strength", "How hard it blows, in percent. 100 is a breeze.", "comfyWind", 200, 10 },
     { "comfyWindGusts", "Wind Gusts", "How much the wind comes and goes, in percent.", "comfyWind", 100, 5 },
@@ -3108,7 +3100,6 @@ local CLOUD_GROUPS = {
 	  "comfyCloudWeatherThreshold", "comfyCloudDayEnabled", "comfyCloudDayTrans" }, style = "1" },
 	{ title = "Shaped Clouds", controls = { "comfyCloudShapesOn", "comfyCloudShapes", "comfyCloudShapeSize", "comfyCloudShapeBillows",
 	  "comfyCloudClearing", "comfyCloudCutoutWidth" } },
-	{ title = "Zone Presets", controls = { "comfyCloudZonePresets" } },
 };
 local CLOUD_LAYERS = {
 	{ "comfyCloudLayer2", "comfyCloudL2Scale", "comfyCloudLayer2Cover", "comfyCloudL2Opacity",
@@ -3528,82 +3519,7 @@ local function GreyButton(button)
 	button:SetTextColor(1, 1, 1);
 end
 
-local zoneEditor = { fields = {} };
-
-local function CloudZoneBuild(parent, y)
-	local status = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall");
-	status:SetPoint("TOPLEFT", parent, "TOPLEFT", 5, y);
-	status:SetWidth(CONTENT_WIDTH - 10);
-	status:SetJustifyH("LEFT");
-	status:SetText("Waiting for cloud diagnostics...");
-	local elapsed = 1;
-	parent:SetScript("OnUpdate", function()
-		elapsed = elapsed + arg1;
-		if elapsed >= 0.5 then
-			elapsed = 0;
-			local text = GetCVar("comfyCloudStatus");
-			if string.find(text, "%S") then
-				status:SetText((string.gsub(text, "%s+$", "")));
-			end
-		end
-	end);
-	y = y - 56;
-
-	local function AddButton(label, callback)
-		local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate");
-		button:SetWidth(CONTENT_WIDTH - 12);
-		button:SetHeight(22);
-		button:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y);
-		button:SetText(label);
-		button:SetScript("OnClick", callback);
-		y = y - 28;
-		return button;
-	end
-	AddButton("Load Current Zone Preset", function()
-		zoneEditor.area = nil;
-		zoneEditor.save:Disable();
-		zoneEditor.title:SetText("Select Load Current Zone Preset");
-		for _, field in ipairs(zoneEditor.fields) do
-			field:SetText("");
-		end
-		SlashCmdList["COMFYATMOS"]("zone");
-	end);
-	zoneEditor.title = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall");
-	zoneEditor.title:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y - 3);
-	zoneEditor.title:SetWidth(CONTENT_WIDTH - 12);
-	zoneEditor.title:SetJustifyH("LEFT");
-	zoneEditor.title:SetText("Select Load Current Zone Preset");
-	y = y - 28;
-	for i, label in ipairs({ "Speed Multiplier", "Coverage Offset", "Darkening Multiplier", "Sky Tint", "Weather Blend Multiplier" }) do
-		local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall");
-		text:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y - 4);
-		text:SetText(label);
-		local field = CreateFrame("EditBox", "ComfyAtmosphereCloudZoneValue" .. i, parent, "InputBoxTemplate");
-		field:SetWidth(52);
-		field:SetHeight(20);
-		field:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -8, y);
-		field:SetAutoFocus(false);
-		field:SetMaxLetters(12);
-		field:SetScript("OnEnterPressed", function() this:ClearFocus(); end);
-		field:SetScript("OnEscapePressed", function() this:ClearFocus(); end);
-		zoneEditor.fields[i] = field;
-		y = y - 25;
-	end
-	zoneEditor.save = AddButton("Save Zone Preset to INI", function()
-		local values = { zoneEditor.area, zoneEditor.revision };
-		for _, field in ipairs(zoneEditor.fields) do
-			local value = tonumber(field:GetText());
-			if not value then
-				Say("Enter a number in every preset field.");
-				return;
-			end
-			table.insert(values, string.format("%.8g", value));
-		end
-		SlashCmdList["COMFYATMOS"]("zone " .. table.concat(values, " "));
-	end);
-	zoneEditor.save:Disable();
-	return y;
-end
+local zoneEditor = {};
 
 -- One zone's own look (2026-12-26): "/atmos zonelook" answers with the zone you are in, and the same with values
 -- writes its [Zone:id] in comfyatmos.ini. Fields 1 to 3 are colours in hex, empty for none; the rest percentages.
@@ -3616,6 +3532,10 @@ zoneEditor.lookFields = {
 	{ "Waves %", "The swell, the small waves and the open water's foam. 50 is a calm pond, 150 a rough coast." },
 	{ "Cloud Cover %", "How much of the sky the clouds cover, times Cloud Cover." },
 	{ "Cloud Thickness %", "How much the clouds hide." },
+	{ "Cloud Brightness %", "Times the clouds' own brightness. 60 is gloomy, 150 bright." },
+	{ "Cloud Speed %", "Times the clouds' speed. Stylized clouds only." },
+	{ "Cloud Sky Tint %", "How much of the sky's colour the clouds take, in place of Sky Tint. Stylized clouds only." },
+	{ "Cloud Weather %", "How fast rain clouds gather and clear." },
 };
 
 zoneEditor.LookSwatch = function(field)
@@ -3658,6 +3578,22 @@ zoneEditor.BuildLook = function(parent, y)
 		return button;
 	end
 	y = y - 8;
+	if HasCVar("comfyCloudStatus") then
+		local status = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall");
+		status:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y);
+		status:SetWidth(CONTENT_WIDTH - 12);
+		status:SetJustifyH("LEFT");
+		local watch = CreateFrame("Frame", nil, parent);
+		local elapsed = 1;
+		watch:SetScript("OnUpdate", function()
+			elapsed = elapsed + arg1;
+			if elapsed >= 0.5 then
+				elapsed = 0;
+				status:SetText((string.gsub(GetCVar("comfyCloudStatus"), "%s+$", "")));
+			end
+		end);
+		y = y - 52;
+	end
 	look.title = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall");
 	look.title:SetPoint("TOPLEFT", parent, "TOPLEFT", 6, y);
 	look.title:SetWidth(CONTENT_WIDTH - 12);
@@ -3740,15 +3676,16 @@ zoneEditor.LookReply = function(reply)
 		look.reset:Disable();
 		return true, true;
 	end
-	local _, _, zone, deep, tint, absorb, clarity, waves, cover, thickness, name =
-		string.find(reply, "^zone%-look (%d+) (%w+) (%w+) (%w+) (%d+) (%d+) (%d+) (%d+) (.+)$");
+	local _, _, zone, values, name = string.find(reply, "^zone%-look (%d+) (%w+ %w+ %w+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+) (.+)$");
 	if not zone then
 		return false;
 	end
 	look.zone = zone;
 	look.title:SetText(name);
-	for i, value in ipairs({ deep, tint, absorb, clarity, waves, cover, thickness }) do
+	local i = 1;
+	for value in string.gfind(values, "%S+") do
 		look.fields[i]:SetText(value == "none" and "" or value);
+		i = i + 1;
 	end
 	look.save:Enable();
 	look.reset:Enable();
@@ -3816,8 +3753,6 @@ local function CloudSectionBuild(content, scroll, Add, entryByCvar)
 			group.stylizedShape:SetPoint("TOPLEFT", group.body, "TOPLEFT", 0, y);
 			group.stylizedShapeHeight = -AddControls({ "comfyCloudSky2ShapeWind" }, group.stylizedShape, 0);
 			group.stylizedShape:SetHeight(group.stylizedShapeHeight);
-		elseif definition.title == "Zone Presets" and HasCVar("comfyCloudStatus") then
-			y = CloudZoneBuild(group.body, y);
 		end
 		group.height = -y;
 	end
@@ -4713,25 +4648,11 @@ tuneFrame:SetScript("OnUpdate", function()
 			if HasCVar(name) then
 				local reply = GetCVar(name);
 				local _, _, cvar, value = string.find(reply, "^cloud%-cvar (comfyCloud%w*) ([%d.e+%-]+)$");
-				local _, _, area, revision, fields, name = string.find(reply, "^cloud%-zone (%d+) (%d+) ([%d.e+%-]+ [%d.e+%-]+ [%d.e+%-]+ [%d.e+%-]+ [%d.e+%-]+) (.+)$");
 				local lookReply, lookAgain = zoneEditor.LookReply(reply);
 				if lookReply then
 					if lookAgain then
 						table.insert(tuneQueue, "zonelook");
 					end
-				elseif reply == "cloud-zone-saved" and zoneEditor.save then
-					zoneEditor.save:Disable();
-					table.insert(tuneQueue, "zone");
-				elseif area and zoneEditor.save then
-					zoneEditor.area = area;
-					zoneEditor.revision = revision;
-					zoneEditor.title:SetText("Editing " .. name .. " (shared by its assigned areas)");
-					local index = 1;
-					for value in string.gfind(fields, "%S+") do
-						zoneEditor.fields[index]:SetText(value);
-						index = index + 1;
-					end
-					zoneEditor.save:Enable();
 				elseif cvar and HasCVar(cvar) then
 					SetCVar(cvar, value);
 					restoreClouds = true;

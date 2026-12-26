@@ -661,11 +661,11 @@ struct CloudSettings
     bool  wxLog          = false;
 
     // Zone presets by AreaId
-    bool  zonePresets    = true;
+
     float zoneBlendSpeed = 0.6f; // Fallback default for per-property zone*BlendSpeed keys during INI load only.
     float zoneDarkenBlendSpeed = 0.6f;
     float zoneSpeedBlendSpeed  = 0.6f;
-    float zoneCoverageBlendSpeed = 0.6f;
+
     float zoneTintMixBlendSpeed  = 0.6f;
     float zoneWeatherBlendSpeedMultBlendSpeed = 0.6f;
     bool  areaLog        = false;
@@ -876,14 +876,16 @@ struct ZoneOverride
     int         id = 0;
     std::string name;
     int         deep = kZoneUnset, tint = kZoneUnset, absorb = kZoneUnset;
-    float       clarity = -1.0f, waves = -1.0f, cloudCover = -1.0f, cloudThickness = -1.0f;   // below 0: unset
+    // Below 0: unset.
+    float       clarity = -1.0f, waves = -1.0f, cloudCover = -1.0f, cloudThickness = -1.0f;
+    float       cloudBrightness = -1.0f, cloudSpeed = -1.0f, cloudSkyTint = -1.0f, cloudWeather = -1.0f;
 };
 struct ZoneSettings
 {
     bool  water  = false;         // the water's colour and clarity (Zone Water)
     float waterStrength = 1.0f;   // 0..1: how much of it (Zone Water Strength)
     bool  waves  = false;         // calm ponds, rough coasts (Zone Waves)
-    bool  clouds = false;         // the clouds' cover and thickness (Zone Clouds)
+    bool  clouds = true;          // the clouds' cover, thickness, brightness, speed and tint (Zone Clouds)
     std::vector<ZoneOverride> overrides;
 };
 

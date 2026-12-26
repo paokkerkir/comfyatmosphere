@@ -1,14 +1,14 @@
-# ComfyAtmosphere 0.24 for WoW 1.12.1
+# ComfyAtmosphere 0.25 for WoW 1.12.1
 
 ComfyAtmosphere adds volumetric light, fog, sun rays, real-time shadows, ambient occlusion, lamp glow, animated grass, weather, clouds and water to the 32-bit World of Warcraft client. The DLL renders the effects. The companion addon provides the settings window, presets and chat commands.
 
-**Release 0.24 · 26 December 2026**  
+**Release 0.25 · 26 December 2026**  
 This branch targets OctoWoW build 5875 with VanillaFixes and Direct3D 9 through DXVK. It includes [Ildourol's changes through 24 December](https://github.com/Ildourol/comfyatmosphere/commits/dev), local NVIDIA MSAA and renderer changes alongside upstream [Darker Nights](https://github.com/aloofbit/comfyatmosphere/commit/40f4ece8082ac1adb01e07822f47da219e9bc65e) and [indoor shadow and preset fixes](https://github.com/aloofbit/comfyatmosphere/commit/5ef054800b640e62b7f5748233826cbd42b660a9). Upstream release downloads may differ from this build.
 
 > **Live graphics changes**  
 > 0.23 fixes the crash that could close WoW when a setting restarted graphics during play, such as MSAA. The fix passed a standalone test with the real DLL, DXVK and RivaTuner's overlay. It is not yet confirmed in game.
 
-[0.24 release notes](RELEASE.md)
+[0.25 release notes](RELEASE.md)
 
 [![Lamp lighting in Duskwood](media/lamps-night.gif)](media/lamps-night.mp4)
 
@@ -50,16 +50,16 @@ Objects standing in deep water stay dry above the still waterline, and so do flo
 
 ## Zones and wind
 
-The **Zones** page in `/atmos` has these, all off as shipped:
+The **Zones** page in `/atmos` has these. Only Zone Clouds is on as shipped:
 
 | Control | What it does |
 | --- | --- |
 | Zone Water, Zone Water Strength | The water takes the zone's own colour and clarity: murky swamps, clear mountain lakes. It fades over about 4 seconds at a border. |
 | Zone Waves | Calm ponds inland, rough water on open coasts. |
-| Zone Clouds | Fewer clouds over deserts, heavier over mountains. Rain still closes the sky. |
+| Zone Clouds | The clouds' cover, thickness, brightness, speed and tint: fewer over deserts, heavier over mountains. Rain still closes the sky. It replaces Zone Cloud Presets; `[Preset:...]` sections still work. |
 | Shared Wind, with Strength, Gusts and Storms | One wind for the clouds, the fog, the grass, the sea and the rain. The sea follows its strength, not its direction. |
 
-Zones that Turtle WoW added or opened, such as Alah'Thalas, Gilneas, Balor and Hyjal, are in the list with neutral values, so they look as they did. To tune any zone, stand in it and use **Load This Zone**, then **Save This Zone**. It writes `[Zone:id]` to `comfyatmos.ini`. **Reset This Zone** goes back to the built-in values.
+Zones that Turtle WoW added or opened, such as Alah'Thalas, Gilneas, Balor and Hyjal, are in the list with neutral water and waves. Those in a cloud preset keep its clouds. To tune any zone, stand in it and use **Load This Zone**, then **Save This Zone**. It writes `[Zone:id]` to `comfyatmos.ini`. **Reset This Zone** goes back to the built-in values.
 
 These features and their values come from another mod and were made for a different client and water shader. They have been tested outside the game only, so expect some zones to need tuning.
 

@@ -173,6 +173,25 @@ ZoneLook ZoneLookOf(int id, bool withIni)
             z.cloudCover = r.cover; z.cloudThickness = r.thickness; z.cloudDetail = r.detail; z.cloudPuff = r.puff;
             break;
         }
+    // The cloud presets, one look shared by several zones. Their cover is an amount added; here it becomes a factor, as
+    // the table's is, and only where the table has no clouds for the zone.
+    const CloudSettings& cl = g_cfg.clouds;
+    const auto holds = [&](const CloudZonePreset& p, int area) {
+        return std::find(p.areaIds.begin(), p.areaIds.end(), area) != p.areaIds.end();
+    };
+    for (const CloudZonePreset& p : cl.presets)
+        if (holds(p, id) || (id == 35 && holds(p, 33)))   // Booty Bay is in Stranglethorn's
+        {
+            z.preset = p.name;
+            z.cloudBrightness = p.darken;
+            z.cloudSpeed = p.speedMult;
+            z.cloudSkyTint = p.tintMix;
+            z.cloudWeather = p.weatherBlendSpeedMult;
+            const float base = cl.style == 1 ? cl.layer1.coverage : cl.cover;
+            if (z.cloudCover == 1.0f && z.cloudThickness == 1.0f && z.cloudDetail == 1.0f && z.cloudPuff == 0.0f && base > 0.01f)
+                z.cloudCover = (std::max)(1.0f + p.coverageAdd / base, 0.0f);
+            break;
+        }
     if (withIni)
         for (const ZoneOverride& o : g_cfg.zones.overrides)
             if (o.id == id)
@@ -185,6 +204,10 @@ ZoneLook ZoneLookOf(int id, bool withIni)
                 if (o.waves >= 0.0f) z.waves = o.waves;
                 if (o.cloudCover >= 0.0f) z.cloudCover = o.cloudCover;
                 if (o.cloudThickness >= 0.0f) z.cloudThickness = o.cloudThickness;
+                if (o.cloudBrightness >= 0.0f) z.cloudBrightness = o.cloudBrightness;
+                if (o.cloudSpeed >= 0.0f) z.cloudSpeed = o.cloudSpeed;
+                if (o.cloudSkyTint >= 0.0f) z.cloudSkyTint = o.cloudSkyTint;
+                if (o.cloudWeather >= 0.0f) z.cloudWeather = o.cloudWeather;
                 break;
             }
     if (z.name.empty())
@@ -305,10 +328,6 @@ float ZoneCloudPuffiness(float puffiness)
     return ZoneCloudsOn() ? (std::min)((std::max)(puffiness + g_now.puff * 0.35f, 0.0f), 1.0f) : puffiness;
 }
 
-float ZoneCloudPresetShare()
-{
-    return 1.0f - g_now.profile;
-}
 
 bool WindLive(float dir[2], float& strength)
 {
