@@ -27,6 +27,7 @@ void HeadlightShaderList();
 void LandShaderList();
 void DaylightShaderList();
 void UnderwaterShaderList();
+void AirFogShaderList();
 void BodyMaskShaderList();
 void CoverShaderList();
 void GradeShaderList();

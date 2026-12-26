@@ -19,3 +19,8 @@ void VolumeFrameEnd();                    // at Present: count the frame, log th
 float FogDensityNow();
 float FogThicknessAt(const float rel[3]);
 void VolumeStatsText(std::string& out);   // the on-screen stats (/atmos stats): the fog's figures, as name=value;
+
+// The fog as its last frame left it, for what is drawn in the world before this frame's (airfog.cpp): the result (sun, sky,
+// how much gets through, distance), the colours it is laid on with, how far it reaches. False: no fog, or none yet.
+struct VolumeLast { IDirect3DTexture9* tex; float sun[3], sky[3], reach, width, height; };
+bool VolumeLastFog(VolumeLast& out);

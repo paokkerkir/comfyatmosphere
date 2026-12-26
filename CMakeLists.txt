@@ -57,6 +57,7 @@ add_library(comfyatmos SHARED
     src/leafart.cpp
     src/land.cpp
     src/daylight.cpp
+    src/airfog.cpp
     src/underwater.cpp
     src/clouds.cpp
     src/zones.cpp

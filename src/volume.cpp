@@ -619,6 +619,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     int    g_histCur = 0;                     // which of the two holds the last result
     bool   g_histValid = false;
     unsigned  g_frameNo   = 0;                // counted at Present
+    VolumeLast g_last = {};                   // the fog as the last frame laid it on, for airfog.cpp
+    unsigned   g_lastFrame = 0;
     unsigned  g_histFrame = 0;                // the frame the last result was made in
     D3DMATRIX g_histVP = {};                  // ...its camera view-projection
     float     g_histCam[3] = {};              // ...and its camera position, world yards
@@ -2042,6 +2044,16 @@ bool VolumeDraw(IDirect3DDevice9* dev)
         kc[29] = fogRgb[1] * amb;
         kc[30] = fogRgb[2] * amb;
         kc[31] = static_cast<float>(fogDebug);
+        g_last.tex = fogOn && !fogDebug && !v.debug ? src->tex : nullptr;
+        for (int i = 0; i < 3; ++i)
+        {
+            g_last.sun[i] = cc[i];
+            g_last.sky[i] = kc[28 + i];
+        }
+        g_last.reach = fs.reach;
+        g_last.width = static_cast<float>(wd.Width);
+        g_last.height = static_cast<float>(wd.Height);
+        g_lastFrame = g_frameNo;
         // c8, c9: the sun (or the larger moon) and the other moon, for their discs through the fog.
         float disc[3];
         if (SunDirection(disc))
@@ -2141,6 +2153,14 @@ bool VolumeDraw(IDirect3DDevice9* dev)
     return true;
 }
 
+bool VolumeLastFog(VolumeLast& out)
+{
+    if (!g_last.tex || g_lastFrame + 1 != g_frameNo || !FogOn() || !VolumeActive())
+        return false;
+    out = g_last;
+    return true;
+}
+
 float FogDensityNow()
 {
     return FogOn() && VolumeActive() ? g_cfg.fog.density * g_fogMorning : 0.0f;
@@ -2211,6 +2231,7 @@ void VolumeDetach()
 
 void VolumeReset()
 {
+    g_last.tex = nullptr;
     // This also runs on device replacement and hot detach. Shader objects belong
     // to the old device. Their bytecode remains in the shared shader cache.
     SafeRelease(g_vsMarch);

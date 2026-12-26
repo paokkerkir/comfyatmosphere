@@ -32,6 +32,7 @@
 #include "config.h"
 #include "zones.h"
 #include "foliage.h"
+#include "airfog.h"
 #include "daylight.h"
 #include "underwater.h"
 #include "land.h"
@@ -1245,6 +1246,7 @@ namespace
         LandReset();
         DaylightReset();
         UnderwaterReset();
+        AirFogReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainRelease();
@@ -1456,6 +1458,7 @@ namespace
         LandReset();
         DaylightReset();
         UnderwaterReset();
+        AirFogReset();
         GrassReset();
         TextProtectionReset();
         MapTerrainDetach();
@@ -1603,6 +1606,7 @@ namespace
         }
         ShadowFrameEnd();
         VolumeFrameEnd();
+        AirFogFrameEnd();
         LampsFrameEnd();
         BodyMarkFrameEnd(dev);
         WaterFrameEnd(dev);
@@ -1725,6 +1729,7 @@ namespace
             LandProbe();
             DaylightProbe();
             UnderwaterProbe();
+            AirFogProbe();
             GrassProbe();
             LightsProbe();
             WeatherProbe();
@@ -3824,6 +3829,12 @@ namespace
                 FoliageEnd(dev, vs, g_oSetVS);
                 return hr;
             }
+        }
+        if (!g_inPass && !g_skyPhase && !g_worldEnded && AirFogBegin(dev, g_vshader != nullptr))
+        {
+            const HRESULT hr = FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
+            AirFogEnd(dev);
+            return hr;
         }
         return FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
     }

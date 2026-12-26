@@ -283,6 +283,7 @@ void ShaderCacheStart(const wchar_t* dir)
     LandShaderList();
     DaylightShaderList();
     UnderwaterShaderList();
+    AirFogShaderList();
     GradeShaderList();
     AaShaderList();
     GrassShaderList();

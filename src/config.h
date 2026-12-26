@@ -12,6 +12,7 @@
 // the shadow map) and the sky light it.
 struct FogSettings
 {
+    bool  spells = true;         // the fog on spells, flames and smoke at their own distance (Fog on Spells, 2026-12-27). airfog.cpp
     bool  enabled     = true;
     float density     = 0.0015f;   // fog per yard at the ground: 0.0015 lets through 74% of what is 200 yards away
     float height      = 25.0f;     // yards: the fog thins by e (2.7 times) every this many yards up
@@ -989,7 +990,8 @@ struct DaylightSettings
     X(Daylight,       daylight.enabled,     "daylight", "enabled", "Daylight Indoors") \
     X(NaturalWater,   water.natural,        "water",   "natural", "Natural Water") \
     X(RealRipples,    water.realRipples,    "water",   "realRipples", "Real Ripples") \
-    X(Underwater,     water.underwater,     "water",   "underwater", "Underwater Look")
+    X(Underwater,     water.underwater,     "water",   "underwater", "Underwater Look") \
+    X(SpellFog,       fog.spells,           "fog",     "spells",  "Fog on Spells")
 #define NATURE_PERCENTS(X) \
     X(ClimateStrength, climate.strength,    "climate", "strength",      "Climate Strength",     0.0f, 2.0f) \
     X(ZoneGradeStrength, zones.gradeStrength, "zones", "gradeStrength", "Zone Colors Strength", 0.0f, 1.5f) \
