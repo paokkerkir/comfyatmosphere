@@ -68,6 +68,7 @@ namespace
     const wchar_t* kShadow  = L"shadow";
     const wchar_t* kVolume  = L"volume";
     const wchar_t* kLamps   = L"lamps";
+    const wchar_t* kSpells  = L"spells";
     const wchar_t* kSunShadows = L"sunshadows";
     const wchar_t* kRays    = L"rays";
     const wchar_t* kNight   = L"night";
@@ -598,6 +599,10 @@ void LoadSettings(const wchar_t* ini)
 
     s.sunShadows.enabled    = GetB(kSunShadows, L"enabled", s.sunShadows.enabled, ini);
     s.sunShadows.world      = GetB(kSunShadows, L"world", s.sunShadows.world, ini);
+    s.sunShadows.worldTerrain   = GetB(kSunShadows, L"terrain",   s.sunShadows.worldTerrain, ini);
+    s.sunShadows.worldBuildings = GetB(kSunShadows, L"buildings", s.sunShadows.worldBuildings, ini);
+    s.sunShadows.worldTrees     = GetB(kSunShadows, L"trees",     s.sunShadows.worldTrees, ini);
+    s.sunShadows.worldDoodads   = GetB(kSunShadows, L"doodads",   s.sunShadows.worldDoodads, ini);
     s.sunShadows.units      = GetB(kSunShadows, L"units", s.sunShadows.units, ini);
     s.sunShadows.lock       = GetB(kSunShadows, L"lock", s.sunShadows.lock, ini);
     s.sunShadows.lockTilt   = Clamp(GetF(kSunShadows, L"lockTilt", s.sunShadows.lockTilt, ini), 0.0f, 80.0f);
@@ -631,6 +636,7 @@ void LoadSettings(const wchar_t* ini)
     s.sunShadows.aoDistance = Clamp(GetF(kSunShadows, L"aoDistance", s.sunShadows.aoDistance, ini), 5.0f, 150.0f);
     const int aoQuality = GetI(kSunShadows, L"aoQuality", s.sunShadows.aoQuality, ini);
     s.sunShadows.aoQuality = aoQuality < 1 ? 1 : (aoQuality > 3 ? 3 : aoQuality);
+    s.sunShadows.gameTerrainShadows = GetB(kSunShadows, L"gameTerrainShadows", s.sunShadows.gameTerrainShadows, ini);
     s.sunShadows.baked      = Clamp(GetF(kSunShadows, L"baked",      s.sunShadows.baked,      ini), 0.0f, 1.0f);
     s.sunShadows.leafShade  = Clamp(GetF(kSunShadows, L"leafShade",  s.sunShadows.leafShade,  ini), 0.0f, 1.0f);
     s.sunShadows.terrainShade = Clamp(GetF(kSunShadows, L"terrainShade", s.sunShadows.terrainShade, ini), 0.0f, 1.0f);
@@ -653,7 +659,10 @@ void LoadSettings(const wchar_t* ini)
     s.lamps.strength     = Clamp(GetF(kLamps, L"strength",     s.lamps.strength,     ini), 0.0f, 100.0f);
     s.lamps.maxIntensity = Clamp(GetF(kLamps, L"maxIntensity", s.lamps.maxIntensity, ini), 0.0f, 50.0f);
     s.lamps.surface      = Clamp(GetF(kLamps, L"surface",      s.lamps.surface,      ini), 0.0f, 20.0f);
-    s.lamps.torchLight   = Clamp(GetF(kLamps, L"torchLight",   s.lamps.torchLight,   ini), 0.0f, 2.0f);
+    s.lamps.torchLight    = Clamp(GetF(kLamps, L"torchLight",    s.lamps.torchLight,    ini), 0.0f, 2.0f);
+    s.lamps.brazierLight  = Clamp(GetF(kLamps, L"brazierLight",  s.lamps.brazierLight,  ini), 0.0f, 2.0f);
+    s.lamps.campfireLight = Clamp(GetF(kLamps, L"campfireLight", s.lamps.campfireLight, ini), 0.0f, 2.0f);
+    s.lamps.carriedLight  = Clamp(GetF(kLamps, L"carriedLight",  s.lamps.carriedLight,  ini), 0.0f, 2.0f);
     s.lamps.lanternLight = Clamp(GetF(kLamps, L"lanternLight", s.lamps.lanternLight, ini), 0.0f, 2.0f);
     s.lamps.indoors      = Clamp(GetF(kLamps, L"indoors",      s.lamps.indoors,      ini), 0.0f, 1.0f);
     s.lamps.density      = Clamp(GetF(kLamps, L"density",      s.lamps.density,      ini), 0.0f, 1.0f);
@@ -665,12 +674,32 @@ void LoadSettings(const wchar_t* ini)
     s.lamps.keep         = Clamp(GetF(kLamps, L"keep",         s.lamps.keep,         ini), 0.0f, 30.0f);
     s.lamps.softness     = Clamp(GetF(kLamps, L"softness",     s.lamps.softness,     ini), 0.05f, 5.0f);
     s.lamps.through      = Clamp(GetF(kLamps, L"through",      s.lamps.through,      ini), 0.0f, 10.0f);
+    s.lamps.terrainLights = GetB(kLamps, L"terrainLights", s.lamps.terrainLights, ini);
     s.lamps.sprites      = GetB(kLamps, L"sprites", s.lamps.sprites, ini);
     s.lamps.files        = GetB(kLamps, L"files", s.lamps.files, ini);
     s.lamps.fogReach     = Clamp(GetF(kLamps, L"fogReach", s.lamps.fogReach, ini), 0.5f, 4.0f);
     s.lamps.spriteReach  = Clamp(GetF(kLamps, L"spriteReach",  s.lamps.spriteReach,  ini), 1.0f, 60.0f);
     s.lamps.spriteGain   = Clamp(GetF(kLamps, L"spriteGain",   s.lamps.spriteGain,   ini), 0.0f, 10.0f);
     s.lamps.debug        = GetI(kLamps, L"debug", s.lamps.debug, ini);
+
+    s.spells.enabled     = GetB(kSpells, L"enabled", s.spells.enabled, ini);
+    s.spells.quality     = GetI(kSpells, L"quality", s.spells.quality, ini);
+    if (s.spells.quality < 1) s.spells.quality = 1;
+    if (s.spells.quality > 3) s.spells.quality = 3;
+    s.spells.intensity   = Clamp(GetF(kSpells, L"intensity",   s.spells.intensity,   ini), 0.0f, 200.0f);
+    s.spells.radiusScale = Clamp(GetF(kSpells, L"radiusScale", s.spells.radiusScale, ini), 0.0f, 200.0f);
+    s.spells.maxLights   = GetI(kSpells, L"maxLights", s.spells.maxLights, ini);
+    if (s.spells.maxLights < 1)  s.spells.maxLights = 1;
+    if (s.spells.maxLights > 16) s.spells.maxLights = 16;
+    s.spells.casting     = GetB(kSpells, L"casting",     s.spells.casting,     ini);
+    s.spells.projectiles = GetB(kSpells, L"projectiles", s.spells.projectiles, ini);
+    s.spells.auras       = GetB(kSpells, L"auras",       s.spells.auras,       ini);
+    s.spells.totems      = GetB(kSpells, L"totems",  s.spells.totems,  ini);
+    s.spells.airGlow     = GetB(kSpells, L"airGlow", s.spells.airGlow, ini);
+    s.spells.surface     = GetB(kSpells, L"surface", s.spells.surface, ini);
+    s.spells.includeBuffs   = GetB(kSpells, L"includeBuffs",   s.spells.includeBuffs,   ini);
+    s.spells.weaponEnchants = GetB(kSpells, L"weaponEnchants", s.spells.weaponEnchants, ini);
+    s.spells.groundAoe      = GetB(kSpells, L"groundAoe",      s.spells.groundAoe,      ini);
 
     s.rays.enabled      = GetB(kRays, L"enabled",      s.rays.enabled,      ini);
     s.rays.strength     = Clamp(GetF(kRays, L"strength",     s.rays.strength,     ini), 0.0f, 100.0f);

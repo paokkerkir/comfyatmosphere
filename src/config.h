@@ -266,6 +266,13 @@ struct SunShadowSettings
     // which the volumetric light keeps, and the terrain's own baked shadow comes back; units off leaves
     // them out of every map, and the addon gives back the game's round shadow.
     bool  world      = true;
+    // What the world is made of (from no0bi1 fe1726e): with `world` on, each can be left out of the near and
+    // middle maps on its own. Terrain: hills and mountains (and terrainShade); buildings: fixed-function models;
+    // trees: models drawn in the leaf maps; doodads: every other model.
+    bool  worldTerrain   = true;
+    bool  worldBuildings = true;
+    bool  worldTrees     = true;
+    bool  worldDoodads   = true;
     bool  units      = true;
     // The shadows at a set tilt from straight down (2026-09-30), whatever the time of day, as the client's
     // own baked shadows are. The azimuth stays the sun's (45 degrees in this client, all day). The rays and
@@ -343,6 +350,7 @@ struct SunShadowSettings
     float aoBias = 0.10f;
     float aoDistance = 120.0f;
     int aoQuality = 3;
+    bool  gameTerrainShadows = false; // 1 = leave the game's mapShadows CVar as the player has it; 0 = hold at 0 while effects are on
     float baked      = 0.0f;      // 0..1: how much of the terrain's own baked shadow is kept while these
                                   // draw (terrainshade.cpp). It points one way at every hour. Back in
                                   // full as they fade at dusk
@@ -385,7 +393,10 @@ struct LampSettings
     // Two kinds of light (2026-10-01), each with its own share of the glow and of the light on surfaces. In a
     // Duskwood camp seven pole torches and a campfire stood within a few yards, and a walkway lamppost beside
     // it, one light four yards up, looked dim next to them.
-    float torchLight   = 0.23f;     // fires: torches, braziers, campfires, fireplaces, and the game's own lights
+    float torchLight    = 0.23f;     // torches (and fires found by their flames)
+    float brazierLight  = 0.23f;     // braziers
+    float campfireLight = 0.23f;     // campfires, fire pits, bonfires and fireplaces
+    float carriedLight  = 0.23f;     // torches NPCs carry (the game's own point lights)
                                     // (those NPCs carry too). The game lights its models with its own lights
                                     // already, so at 1 a model near one is lit twice. Torch Light, in percent
     float lanternLight = 0.69f;     // lamps: lampposts, lanterns, candles, chandeliers, and the buildings' own
@@ -404,6 +415,7 @@ struct LampSettings
     float through      = 1.5f;      // yards the glow runs on past the first surface in the line of sight.
                                     // The client's light sits inside the torch head or the brazier bowl,
                                     // and at 0 the bowl hid it from below or from the side
+    bool  terrainLights = true;     // 0 = switch off the client's point/spot lights around terrain draws (FVF 0x12)
     bool  sprites      = true;      // also glow around lampposts, found by their glow sprite
     float fogReach     = 2.6f;      // how far into the fog a lamp still glows: the fade (over the far half of
                                     // the fog) stretched by this. Lamp Distance, in percent
@@ -415,6 +427,26 @@ struct LampSettings
                                     // 1.5 is about a torch's (1.40 0.87 0.40)
     int   debug        = 0;         // 1 = the glow alone, over black; 2 = the distance it reads (white = 50 yd);
                                     // 3 = the light on surfaces alone
+};
+
+// Spell Effects (spells_light.cpp): semantic spell lights from casts, heals, totems, enchants, AoEs, and opt-in auras.
+// Shares LampGlowDraw's tiled surface and air-glow passes; default OFF.
+struct SpellSettings
+{
+    bool  enabled     = false;  // master toggle (default OFF)
+    int   quality     = 1;      // 1 = Low (default), 2 = Medium, 3 = High
+    float intensity   = 100.0f; // 0..200: global gain (%)
+    float radiusScale = 100.0f; // 0..200: radius multiplier (%) (100 = middle)
+    int   maxLights   = 4;      // 1..16: max active spell lights gathered/submitted
+    bool  casting     = true;   // casts & channels (UNIT_CHANNEL_SPELL + CGUnit_C::m_castingSpellID)
+    bool  projectiles = true;   // flying projectiles, cast glows, and impacts (additive draw capture)
+    bool  auras       = false;  // active auras (UNIT_FIELD_AURA, opt-in)
+    bool  totems      = true;   // summoned totems (UNIT_CREATED_BY_SPELL)
+    bool  airGlow     = false;  // analytical air glow halo (kPsHlsl); off on Low/Medium for natural look
+    bool  surface     = true;   // surface illumination (kSurfPsHlsl)
+    bool  includeBuffs   = false;  // allow SpellVisual != 0 buffs under Active Auras (default OFF = StateKit only)
+    bool  weaponEnchants = false;  // player weapon enchant glows (Fiery/Icy/Crusader/etc., default OFF)
+    bool  groundAoe      = false;  // DynamicObject type 6 ground AoEs (Consecration/Rain of Fire/etc., default OFF)
 };
 
 // Sun rays (rays.cpp): a radial blur of the bright sky toward the sun, drawn after the world and before
@@ -848,6 +880,7 @@ struct Settings
     ShadowSettings shadow;
     VolumeSettings volume;
     LampSettings lamps;
+    SpellSettings spells;
     SunShadowSettings sunShadows;
     FogSettings  fog;
     SunSettings  sun;

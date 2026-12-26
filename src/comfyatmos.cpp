@@ -39,6 +39,7 @@
 #include "lights.h"
 #include "lampglow.h"
 #include "lamps.h"
+#include "spells_light.h"
 #include "rays.h"
 #include "shadercache.h"
 #include "shadow.h"
@@ -719,6 +720,12 @@ namespace
     }
     bool               g_volumePending = false; // the map is ready; the light waits for the first UI draw
 
+    static bool SpellsRenderable()
+    {
+        return SpellLightActive() && g_cfg.depth.enabled && g_cfg.spells.intensity > 0.0f &&
+               g_cfg.spells.radiusScale > 0.0f && (g_cfg.spells.airGlow || g_cfg.spells.surface);
+    }
+
     // The world has finished drawing: depth and the shadow map go in now, with the world's render target
     // and depth buffer still bound. The light itself waits for the rays' place before the UI (FireRays):
     // drawn here, it went through the client's Full Screen Glow, which blooms a small copy of the screen,
@@ -787,7 +794,7 @@ namespace
         }
         BenchSectionBegin(dev, kBenchMask);
         BodyMarkWorldEnded(dev);               // the body mask, from the stencil, before anything is rebound
-        DepthWorldEnded(dev, VolumeActive());   // a multisampled depth buffer is resolved only for the pass
+        DepthWorldEnded(dev, VolumeActive() || SpellsRenderable());   // a multisampled depth buffer is resolved only for the pass
         BenchSectionEnd(dev, kBenchMask, true);
         if (VolumeLightActive())     // the map costs more than the light does; it is only for the light
         {
@@ -798,7 +805,7 @@ namespace
         }
         else
         {
-            if (VolumeActive())      // the fog alone: the world camera, and no map
+            if (VolumeActive() || SpellsRenderable())      // the fog or spells alone: the world camera, and no map
             {
                 ShadowVotesEnded();
                 g_volumePending = true;
@@ -1309,7 +1316,7 @@ namespace
             DepthBeginScene(dev);
             if (!g_worldEnded)
             {
-                ShadowSetPhase(g_inWorld && VolumeLightActive(), g_inWorld && VolumeActive());
+                ShadowSetPhase(g_inWorld && VolumeLightActive(), g_inWorld && (VolumeActive() || SpellsRenderable()));
                 LampsSetTracking(g_inWorld && LampGlowWantsLights());
             }
         }
@@ -1388,6 +1395,7 @@ namespace
     {
         MemTraceReport("at detach, before the clean-up");
         HotHandOver();
+        TimeDetach();
         const size_t slots = g_patched.size();
         const int restored = RestoreSlots();
         GrassDetach();
@@ -1561,6 +1569,7 @@ namespace
         WaterFrameEnd(dev);
         GrassFrameEnd();
         LightsFrame();
+        SpellsFrame();
         WeatherFrameEnd();
         if (g_inWorld)
             CloudsFrameEnd();
@@ -2517,6 +2526,37 @@ namespace
         return hr;
     }
 
+    // With [lamps] terrainLights 0 the client's point and spot lights are switched off around terrain draws
+    // (fixed-function FVF 0x12 with lighting on) and restored after; directional sun light stays.
+    HRESULT FwdIdxNoLocalLights(IDirect3DDevice9* dev, D3DPRIMITIVETYPE prim, INT bvi, UINT mvi, UINT nv, UINT si,
+                                UINT pc)
+    {
+        DWORD fvf = 0, lighting = 0;
+        dev->lpVtbl->GetFVF(dev, &fvf);
+        if (fvf != 0x12 || !g_oLightEnable)
+            return FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
+        dev->lpVtbl->GetRenderState(dev, D3DRS_LIGHTING, &lighting);
+        if (!lighting)
+            return FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
+        DWORD off = 0;
+        for (DWORD li = 0; li < 8; ++li)
+        {
+            BOOL on = FALSE;
+            if (FAILED(dev->lpVtbl->GetLightEnable(dev, li, &on)) || !on)
+                continue;
+            D3DLIGHT9 L = {};
+            if (FAILED(dev->lpVtbl->GetLight(dev, li, &L)) || L.Type == D3DLIGHT_DIRECTIONAL)
+                continue;
+            g_oLightEnable(dev, li, FALSE);
+            off |= 1u << li;
+        }
+        const HRESULT hr = FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
+        for (DWORD li = 0; li < 8; ++li)
+            if (off & (1u << li))
+                g_oLightEnable(dev, li, TRUE);
+        return hr;
+    }
+
     // The game's rain streaks, for [sky] hideRainStreaks (2026-10-11, the owner: screenshots of the weather show
     // nothing through them). DrawPrimitive through the client's rain shader, blended DESTCOLOR, SRCCOLOR with no
     // depth write, a 16 x 128 texture: as WaterNoteRain finds them, which counts them first, so the rain is still known.
@@ -2715,8 +2755,13 @@ namespace
             Log("water: texture %p, 256x256 A4R4G4B4: %u of 65536 texels as the rain splash's: %s", t, match,
                 same ? "the splash, left out under the water" : "not the splash");
         }
-        if (g_splashTex.size() < 256)
-            g_splashTex[t] = same;
+        // Full: start again rather than stop remembering (2026-12-01). With a cap that refused new entries, every
+        // texture past the 256th was locked, compared texel by texel and logged on every draw of every frame: the
+        // frame rate dropped by a fifth at a random point of a session and stayed down until a restart (68,328
+        // such checks of 58 textures in one log).
+        if (g_splashTex.size() >= 4096)
+            g_splashTex.clear();
+        g_splashTex[t] = same;
         return same;
     }
 
@@ -2787,8 +2832,10 @@ namespace
                 t->lpVtbl->UnlockRect(t, 0);
             }
         }
-        if (g_mistTex.size() < 256)
-            g_mistTex[t] = same;
+        // Full: start again rather than stop remembering, as for the splash (2026-12-01).
+        if (g_mistTex.size() >= 4096)
+            g_mistTex.clear();
+        g_mistTex[t] = same;
         if (same)
             Log("sky: texture %p is the rain mist (SnowMist01.blp): left out in every frame", t);
         return same;
@@ -3475,6 +3522,8 @@ namespace
             if (GrassTake(dev, grass, hr))
                 return hr;
         }
+        if (!g_cfg.lamps.terrainLights && g_cfg.master && !g_inPass && !g_skyPhase && !g_worldEnded && !g_vshader)
+            return FwdIdxNoLocalLights(dev, prim, bvi, mvi, nv, si, pc);
         return FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
     }
 

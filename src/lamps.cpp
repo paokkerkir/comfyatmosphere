@@ -63,6 +63,7 @@
 #include "common.h"
 #include "config.h"
 #include "lamps.h"
+#include "spells_light.h"
 #include "shadow.h"
 #include "sun.h"
 
@@ -724,7 +725,8 @@ namespace
     }
 
     // Reads up to kSample vertices of the draw and returns their centre and reach, camera-relative.
-    bool GlowCentre(IDirect3DDevice9* dev, const LampDraw& d, const ShaderInfo* sh, float centre[3], float& size)
+    bool GlowCentre(IDirect3DDevice9* dev, const LampDraw& d, const ShaderInfo* sh, float centre[3], float& size,
+                    float* zSpan = nullptr)
     {
         const DeclInfo& decl = Decl(dev);
         if (!decl.ok || !d.nv)
@@ -807,9 +809,16 @@ namespace
         if (!m)
             return false;
         centre[0] = centre[1] = centre[2] = 0.0f;
+        float minZ = pts[2], maxZ = pts[2];
         for (size_t i = 0; i < m; ++i)
+        {
             for (int j = 0; j < 3; ++j)
                 centre[j] += pts[i * 3 + j] / m;
+            minZ = std::min(minZ, pts[i * 3 + 2]);
+            maxZ = std::max(maxZ, pts[i * 3 + 2]);
+        }
+        if (zSpan)
+            *zSpan = maxZ - minZ;
         size = 0.0f;
         for (size_t i = 0; i < m; ++i)
         {
@@ -1035,6 +1044,130 @@ namespace
         const float colour[3] = { tint[0] * g_cfg.lamps.spriteGain, tint[1] * g_cfg.lamps.spriteGain,
                                   tint[2] * g_cfg.lamps.spriteGain };
         AddSighting(centre, colour, g_cfg.lamps.spriteReach, 1);
+    }
+
+    // Rejects flat/sloped ground selection/target/mouseover rings and fixed-function UI/quest sparkles on units.
+    bool IsUnitGroundRing(const float camRel[3], float size, float zSpan, bool fixedFunction = false)
+    {
+        if (!g_haveCam)
+            return false;
+        const float maxZSpan = std::max(0.45f, size * 0.25f);
+        const float maxDz    = std::max(0.70f, size * 0.25f);
+        const bool  flatRing = zSpan <= maxZSpan;
+        if (!flatRing && !fixedFunction)
+            return false;
+        const float absPos[3] = { camRel[0] + g_cam[0], camRel[1] + g_cam[1], camRel[2] + g_cam[2] };
+        const UnitPositions& units = ClientUnits();
+        const float r = fixedFunction ? std::max(2.5f, size + 0.8f) : std::max(2.2f, size + 0.6f);
+        const float r2 = r * r;
+        for (int i = 0; i < units.count; ++i)
+        {
+            const float dx = absPos[0] - units.pos[i][0];
+            const float dy = absPos[1] - units.pos[i][1];
+            const float dz = absPos[2] - units.pos[i][2];
+            const float dxy2 = dx * dx + dy * dy;
+            if (flatRing && dxy2 <= r2 && fabsf(dz) <= maxDz)
+                return true;
+            if (fixedFunction && dxy2 <= 2.0f * 2.0f && dz >= -0.6f && dz <= 3.0f)
+                return true;
+        }
+        return false;
+    }
+
+    // Rate-limited additive projectile/impact/cast-glow capture (Phase 2). Read-only; never replays client draws.
+    constexpr int kProjReadsPerFrame = 48;
+    int g_projReads = 0;
+
+    void TrackProjectile(IDirect3DDevice9* dev, const LampDraw& d)
+    {
+        if (!SpellsWantsDraws() || d.nv < 4 || d.nv > 256 || g_projReads >= kProjReadsPerFrame)
+            return;
+        if (!d.vs && !d.world)
+            return;
+        DWORD blend = 0, dst = 0;
+        dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &blend);
+        if (!blend)
+            return;
+        dev->lpVtbl->GetRenderState(dev, D3DRS_DESTBLEND, &dst);
+        if (dst != D3DBLEND_ONE)
+            return;
+        if (d.vs && !g_cValid)
+        {
+            if (FAILED(dev->lpVtbl->GetVertexShaderConstantF(dev, 0, g_c, 256)))
+                return;
+            g_cValid = true;
+        }
+        ++g_projReads;
+        EnsureFrame();
+        if (!g_haveCam)
+            return;
+        const ShaderInfo* sh = d.vs ? &Analyse(d.vs) : nullptr;
+        float centre[3], size = 0.0f, zSpan = 0.0f;
+        if (!GlowCentre(dev, d, sh, centre, size, &zSpan))
+            return;
+        const float dist = Len3(centre);
+        if (size < 0.15f || size > 5.5f || dist > 115.0f)
+            return;
+        if (IsUnitGroundRing(centre, size, zSpan, !d.vs))
+            return;
+        const float absPos[3] = { centre[0] + g_cam[0], centre[1] + g_cam[1], centre[2] + g_cam[2] };
+        for (const Tracked& t : g_tracked)
+        {
+            if (Dist3(absPos, t.abs) <= 4.0f)
+                return;
+        }
+
+        float col[3] = { 1.0f, 1.0f, 1.0f };
+        bool haveCol = false;
+        if (sh)
+        {
+            float tint[3];
+            for (int i = 0; i < 3; ++i)
+                tint[i] = g_c[28 * 4 + i] + g_c[29 * 4 + i];
+            const float top = std::max(tint[0], std::max(tint[1], tint[2]));
+            if (top > 0.05f)
+            {
+                for (int i = 0; i < 3; ++i)
+                    col[i] = std::min(tint[i], 1.5f);
+                haveCol = true;
+            }
+        }
+        IDirect3DBaseTexture9* tex = nullptr;
+        dev->lpVtbl->GetTexture(dev, 0, &tex);
+        if (tex)
+        {
+            const TexInfo& ti = Texture(tex);
+            tex->lpVtbl->Release(tex);
+            if (ti.haveColour)
+            {
+                const float tmax = std::max(ti.colour[0], std::max(ti.colour[1], ti.colour[2]));
+                if (tmax > 0.08f)
+                {
+                    if (haveCol)
+                    {
+                        for (int i = 0; i < 3; ++i)
+                            col[i] *= (ti.colour[i] / tmax);
+                    }
+                    else
+                    {
+                        for (int i = 0; i < 3; ++i)
+                            col[i] = ti.colour[i];
+                        haveCol = true;
+                    }
+                }
+            }
+        }
+        if (!haveCol)
+            return;
+        const float peak = std::max(col[0], std::max(col[1], col[2]));
+        const float low  = std::min(col[0], std::min(col[1], col[2]));
+        const float sat  = peak > 1e-4f ? (peak - low) / peak : 0.0f;
+        // Skip dim grey dust/fog puffs and neutral-white additive haze/UI draws; keep colored spells (including Holy gold).
+        if (peak < 0.25f || sat < 0.18f)
+            return;
+        const float norm = peak > 1.0f ? (1.0f / peak) : 1.0f;
+        const float finalCol[3] = { col[0] * norm, col[1] * norm, col[2] * norm };
+        SpellsNoteDrawSighting(absPos, finalCol, size);
     }
 
     void Merge()
@@ -1263,7 +1396,7 @@ bool LampsTracking()
 
 bool LampsWanted()
 {
-    return g_active || (g_tracking && g_cfg.lamps.sprites);
+    return g_active || (g_tracking && g_cfg.lamps.sprites) || SpellsWantsDraws();
 }
 
 void LampsConstants(UINT reg, const float* data, UINT count)
@@ -1316,6 +1449,8 @@ void LampsDraw(IDirect3DDevice9* dev, const LampDraw& d)
 {
     if (g_tracking)
         TrackSprite(dev, d);
+    if (SpellsWantsDraws())
+        TrackProjectile(dev, d);
     if (!g_active)
         return;
     EnsureFrame();
@@ -1330,8 +1465,10 @@ void LampsDraw(IDirect3DDevice9* dev, const LampDraw& d)
 
 void LampsWorldEnded()
 {
+    g_projReads = 0;
     if (g_tracking)
         Merge();
+    SpellsWorldEnded();
 }
 
 // A light is drawn when the sphere its light reaches can show on screen (2026-10-01): its centre within its reach
@@ -1379,17 +1516,42 @@ namespace
     }
 
     std::vector<LampLight> g_gathered;
+
+    // The stabiliser (from no0bi1 4552b53): held lights keep their place unless a rival beats them clearly,
+    // and fade in/out instead of popping when entering/leaving the view or nearest-first cut.
+    struct HeldLamp
+    {
+        float     abs[3];       // where it is, world
+        LampLight light;        // as last gathered (camera-relative position is recomputed)
+        float     weight;       // 0..1, eased toward its target
+        bool      listed;       // gathered this frame
+        bool      held;         // was drawn last frame
+    };
+    constexpr float  kStickyRank  = 0.67f;   // a held light's distance counts this much
+    constexpr float  kStabFade    = 0.4f;    // seconds to fade in or out
+    constexpr float  kStabSame    = 1.0f;    // yards: the nearest held light within this is the same light
+    constexpr double kStabReset   = 1.0;     // seconds without a call: forget everything, lights appear at once
+    std::vector<HeldLamp> g_held;
+    double g_heldTime = 0.0;
+    std::vector<size_t>   g_order;
 }
 
-// A light from the files is a fire when the word it was taken by names one (mapwmo.cpp), or it was taken by
-// its flames (FLAME). A building's own light (BUILDING) counts as a lamp.
-static bool IsFire(const char* what)
+static void ClearHeldLights()
 {
-    static const char* const kFires[] = { "TORCH", "BRAZIER", "FIREPLACE", "CAMPFIRE", "FIREPIT", "BONFIRE", "FLAME" };
-    for (const char* f : kFires)
-        if (strcmp(what, f) == 0)
-            return true;
-    return false;
+    g_held.clear();
+    g_heldTime = 0.0;
+}
+
+// Which fire (from no0bi1 c5a7f41): 1 torch (and a fire taken by its flames), 2 brazier, 3 campfire/fire pit/bonfire/fireplace; 0 not a fire.
+static int FireKind(const char* what)
+{
+    struct Fire { const char* word; int kind; };
+    static const Fire kFires[] = { { "TORCH", 1 }, { "FLAME", 1 }, { "BRAZIER", 2 }, { "CAMPFIRE", 3 }, { "FIREPIT", 3 },
+                                   { "BONFIRE", 3 }, { "FIREPLACE", 3 } };
+    for (const Fire& f : kFires)
+        if (strcmp(what, f.word) == 0)
+            return f.kind;
+    return 0;
 }
 
 int LampsGather(const float cam[3], const D3DMATRIX& viewProj, LampLight* out, int max)
@@ -1424,8 +1586,10 @@ int LampsGather(const float cam[3], const D3DMATRIX& viewProj, LampLight* out, i
             l.colour[i] = file[f].colour[i] * g_cfg.lamps.spriteGain * fade;
         l.reach = file[f].reach;
         l.kind  = 1;
-        l.fire  = IsFire(file[f].what);
+        l.fireKind = FireKind(file[f].what);
+        l.fire  = l.fireKind != 0;
         l.fill  = file[f].fill;
+        l.spell = false;
         g_gathered.push_back(l);
     }
     for (const Tracked& t : g_tracked)
@@ -1459,13 +1623,78 @@ int LampsGather(const float cam[3], const D3DMATRIX& viewProj, LampLight* out, i
         l.reach = t.reach;
         l.kind  = t.kind;
         l.fire  = t.kind == 0;   // the client's own lights are torches and braziers; its glow sprites, lampposts
+        l.fireKind = l.fire ? 4 : 0;   // the lights a file does not place: the ones NPCs carry
+        l.spell = false;
         g_gathered.push_back(l);
     }
-    const int n = (std::min)(max, static_cast<int>(g_gathered.size()));
-    std::partial_sort(g_gathered.begin(), g_gathered.begin() + n, g_gathered.end(),
-                      [](const LampLight& a, const LampLight& b) { return a.dist < b.dist; });
+    // The stabiliser. Match this frame's lights to the held ones (the nearest within kStabSame yards).
+    const double dtRaw = now - g_heldTime;
+    const bool   fresh = g_heldTime <= 0.0 || dtRaw > kStabReset || dtRaw < 0.0;
+    const float  dt    = fresh ? 0.0f : static_cast<float>((std::min)(dtRaw, 0.25));
+    g_heldTime = now;
+    if (fresh)
+        g_held.clear();
+    for (HeldLamp& h : g_held)
+        h.listed = false;
+    for (const LampLight& l : g_gathered)
+    {
+        const float a[3] = { l.pos[0] + cam[0], l.pos[1] + cam[1], l.pos[2] + cam[2] };
+        HeldLamp* best = nullptr;
+        float bestD = kStabSame;
+        for (HeldLamp& h : g_held)
+        {
+            if (h.listed)
+                continue;
+            const float d[3] = { h.abs[0] - a[0], h.abs[1] - a[1], h.abs[2] - a[2] };
+            const float len = Len3(d);
+            if (len < bestD) { bestD = len; best = &h; }
+        }
+        if (!best)
+        {
+            HeldLamp h = {};
+            h.weight = fresh ? 1.0f : 0.0f;
+            g_held.push_back(h);
+            best = &g_held.back();
+        }
+        for (int i = 0; i < 3; ++i)
+            best->abs[i] = a[i];
+        best->light  = l;
+        best->listed = true;
+    }
+    for (HeldLamp& h : g_held)
+    {
+        if (h.listed)
+            continue;
+        for (int i = 0; i < 3; ++i)
+            h.light.pos[i] = h.abs[i] - cam[i];
+        h.light.dist = Len3(h.light.pos);
+    }
+    g_order.clear();
+    for (size_t i = 0; i < g_held.size(); ++i)
+        if (g_held[i].listed || g_held[i].weight > 0.0f)
+            g_order.push_back(i);
+    auto rank = [&](size_t i) { return g_held[i].light.dist * (g_held[i].held ? kStickyRank : 1.0f); };
+    const int n = (std::min)(max, static_cast<int>(g_order.size()));
+    std::partial_sort(g_order.begin(), g_order.begin() + n, g_order.end(),
+                      [&](size_t a, size_t b) { return rank(a) < rank(b); });
+    for (HeldLamp& h : g_held)
+        h.held = false;
+    const float step = dt / kStabFade;
     for (int i = 0; i < n; ++i)
-        out[i] = g_gathered[i];
+    {
+        HeldLamp& h = g_held[g_order[i]];
+        h.weight = h.listed ? (std::min)(1.0f, h.weight + step) : (std::max)(0.0f, h.weight - step);
+        h.held   = h.weight > 0.0f;
+        const float s = h.weight * h.weight * (3.0f - 2.0f * h.weight);
+        out[i] = h.light;
+        for (int c = 0; c < 3; ++c)
+            out[i].colour[c] *= s;
+    }
+    for (int i = n; i < static_cast<int>(g_order.size()); ++i)
+        g_held[g_order[i]].weight = 0.0f;
+    g_held.erase(std::remove_if(g_held.begin(), g_held.end(),
+                                [](const HeldLamp& h) { return !h.listed && h.weight <= 0.0f; }),
+                 g_held.end());
     return n;
 }
 
@@ -1477,16 +1706,21 @@ unsigned LampsTracked()
 void LampsFrameEnd()
 {
     g_frameReady = false;
-    if (g_tracking)
+    g_projReads = 0;
+    if (g_tracking || SpellsWantsDraws())
     {
-        Merge();              // a frame with no world end: its sightings still count
-        g_merged = false;
-        g_trackReads = 0;
+        if (g_tracking)
+        {
+            Merge();              // a frame with no world end: its sightings still count
+            g_merged = false;
+            g_trackReads = 0;
+        }
         if (++g_cacheAge >= kCacheFrames && !g_active)
         {
             g_cacheAge = 0;
             g_shaders.clear();
             g_decls.clear();
+            g_texs.clear();
         }
     }
     if (!g_active)
@@ -1508,4 +1742,6 @@ void LampsReset()
     g_merged = false;
     g_sightings.clear();
     g_tracked.clear();
+    g_projReads = 0;
+    ClearHeldLights();
 }

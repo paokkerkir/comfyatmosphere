@@ -47,16 +47,39 @@ COMFYATMOSPHERE_LAMP_MAX_LIGHTS = "Max Screen Lights";
 COMFYATMOSPHERE_LAMP_MAX_DIST  = "Lamp Draw Distance";
 COMFYATMOSPHERE_LANTERN_LIGHT  = "Lantern Light";
 COMFYATMOSPHERE_TORCH_LIGHT    = "Torch Light";
+COMFYATMOSPHERE_BRAZIER_LIGHT  = "Brazier Light";
+COMFYATMOSPHERE_CAMPFIRE_LIGHT = "Campfire Light";
+COMFYATMOSPHERE_CARRIED_LIGHT  = "Carried Torch Light";
+COMFYATMOSPHERE_TERRAIN_LIGHTS = "Game Terrain Lights";
 COMFYATMOSPHERE_INDOOR_LAMPS   = "Indoor Lamps";
 COMFYATMOSPHERE_LAMPS_DAY      = "Lamps by Day";
+COMFYATMOSPHERE_SPELLS         = "Spell Effects";
+COMFYATMOSPHERE_SPELL_QUALITY  = "Spell Light Quality";
+COMFYATMOSPHERE_SPELL_INTENSITY = "Intensity";
+COMFYATMOSPHERE_SPELL_RADIUS   = "Radius Scale";
+COMFYATMOSPHERE_SPELL_MAX_LIGHTS = "Max Active Lights";
+COMFYATMOSPHERE_SPELL_CASTING  = "Casts & Channels";
+COMFYATMOSPHERE_SPELL_PROJECTILES = "Projectiles & Impacts";
+COMFYATMOSPHERE_SPELL_TOTEMS   = "Totems";
+COMFYATMOSPHERE_SPELL_AURAS    = "Active Auras";
+COMFYATMOSPHERE_SPELL_INCLUDE_BUFFS = "Include All Buffs";
+COMFYATMOSPHERE_SPELL_AIR_GLOW = "Air Glow";
+COMFYATMOSPHERE_SPELL_SURFACE  = "Surface Illumination";
+COMFYATMOSPHERE_SPELL_WEAPON_ENCHANTS = "Weapon Enchants";
+COMFYATMOSPHERE_SPELL_GROUND_AOE = "Ground AoE Effects";
 COMFYATMOSPHERE_SUN_SHADOWS    = "Sun Shadows";
 COMFYATMOSPHERE_SUN_SHADOW_STRENGTH = "Sun Shadow Strength";
 COMFYATMOSPHERE_SHADOWS_NIGHT  = "Night Shadows";
 COMFYATMOSPHERE_SHADOWS_UNIT_STRENGTH = "Character Shadow Strength";
+COMFYATMOSPHERE_GAME_TERRAIN_SHADOWS = "Game Terrain Shadows";
 COMFYATMOSPHERE_SHADOWS_BODY   = "Character Backside Shadow";
 COMFYATMOSPHERE_SHADOW_ON_WATER = "Shadow on Water";
 COMFYATMOSPHERE_SUN_GLIDE      = "Sun Smoothing";
-COMFYATMOSPHERE_SHADOWS_WORLD  = "World / Object Shadows";
+COMFYATMOSPHERE_SHADOWS_WORLD  = "All World Shadows";
+COMFYATMOSPHERE_SHADOWS_TERRAIN   = "Terrain Shadows";
+COMFYATMOSPHERE_SHADOWS_BUILDINGS = "Building Shadows";
+COMFYATMOSPHERE_SHADOWS_TREES     = "Tree Shadows";
+COMFYATMOSPHERE_SHADOWS_DOODADS   = "Doodad Shadows";
 COMFYATMOSPHERE_SHADOWS_UNITS  = "Player / Creature Shadows";
 COMFYATMOSPHERE_SHADOW_LOCK    = "Lock Shadow Angle";
 COMFYATMOSPHERE_SHADOW_TILT    = "Shadow Angle";
@@ -618,7 +641,7 @@ local ENTRIES = {
 	{
 		-- Percent: [lamps] torchLight. The game lights its models with its own torches already.
 		name = "COMFYATMOSPHERE_TORCH_LIGHT",
-		desc = "How brightly torches, braziers, campfires and the torches NPCs carry glow and light the ground and walls near them. The game lights characters near them already, so at 100 they are lit twice.",
+		desc = "How brightly torches glow and light the ground and walls near them. Braziers, campfires and carried torches have sliders of their own. The game lights characters near them already, so at 100 they are lit twice.",
 		type = "slider",
 		cvar = "comfyTorchLight",
 		dependency = { "comfyLamps", "1" },
@@ -626,6 +649,45 @@ local ENTRIES = {
 		maxval = 200,
 		step = 1,
 		numberLabels = 1,
+	},
+	{
+		name = "COMFYATMOSPHERE_BRAZIER_LIGHT",
+		desc = "How brightly braziers glow and light the ground and walls near them.",
+		type = "slider",
+		cvar = "comfyBrazierLight",
+		dependency = { "comfyLamps", "1" },
+		minval = 0,
+		maxval = 200,
+		step = 1,
+		numberLabels = 1,
+	},
+	{
+		name = "COMFYATMOSPHERE_CAMPFIRE_LIGHT",
+		desc = "How brightly campfires, fire pits, bonfires and fireplaces glow and light the ground and walls near them.",
+		type = "slider",
+		cvar = "comfyCampfireLight",
+		dependency = { "comfyLamps", "1" },
+		minval = 0,
+		maxval = 200,
+		step = 1,
+		numberLabels = 1,
+	},
+	{
+		name = "COMFYATMOSPHERE_CARRIED_LIGHT",
+		desc = "How brightly the torches NPCs carry glow and light the ground and walls near them.",
+		type = "slider",
+		cvar = "comfyCarriedLight",
+		dependency = { "comfyLamps", "1" },
+		minval = 0,
+		maxval = 200,
+		step = 1,
+		numberLabels = 1,
+	},
+	{
+		name = "COMFYATMOSPHERE_TERRAIN_LIGHTS",
+		desc = "On: the game's own point lights (torches, NPC torches) light the ground per vertex. Off: they are switched off for the ground only, removing the bright square under a torch; our light on surfaces still lights the ground.",
+		type = "checkbutton",
+		cvar = "comfyTerrainLights",
 	},
 	{
 		-- Percent: [lamps] indoors.
@@ -662,10 +724,38 @@ local ENTRIES = {
 	},
 	{
 		name = "COMFYATMOSPHERE_SHADOWS_WORLD",
-		desc = "Terrain, buildings, trees and doodads cast shadows. Off, the ground keeps the game's own shadows.",
+		desc = "The world casts shadows: the four below choose which parts. Off, none of them do and the ground keeps the game's own shadows.",
 		type = "checkbutton",
 		cvar = "comfySunShadowsWorld",
 		dependency = { "comfySunShadows", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SHADOWS_TERRAIN",
+		desc = "Hills and mountains cast shadows.",
+		type = "checkbutton",
+		cvar = "comfySunShadowsTerrain",
+		dependency = { "comfySunShadowsWorld", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SHADOWS_BUILDINGS",
+		desc = "Buildings cast shadows.",
+		type = "checkbutton",
+		cvar = "comfySunShadowsBuildings",
+		dependency = { "comfySunShadowsWorld", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SHADOWS_TREES",
+		desc = "Trees and bushes cast shadows.",
+		type = "checkbutton",
+		cvar = "comfySunShadowsTrees",
+		dependency = { "comfySunShadowsWorld", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SHADOWS_DOODADS",
+		desc = "Fences, rocks, barrels and other doodads cast shadows.",
+		type = "checkbutton",
+		cvar = "comfySunShadowsDoodads",
+		dependency = { "comfySunShadowsWorld", "1" },
 	},
 	{
 		name = "COMFYATMOSPHERE_SHADOWS_UNITS",
@@ -749,6 +839,12 @@ local ENTRIES = {
 		maxval = 100,
 		step = 5,
 		numberLabels = 1,
+	},
+	{
+		name = "COMFYATMOSPHERE_GAME_TERRAIN_SHADOWS",
+		desc = "On: the game's own baked terrain shadows (its mapShadows setting) are left as you have them. Off: they are held off while the effects are on, since they disagree with the sun shadows. Needs a logout (or a restart) to take effect.",
+		type = "checkbutton",
+		cvar = "comfyGameTerrainShadows",
 	},
 	{
 		-- Percent: comfyatmos.dll takes it as [sunshadows] bodyShade.
@@ -1227,6 +1323,121 @@ local ENTRIES = {
 		maxval = 400,
 		step = 5,
 		numberLabels = 1,
+	},
+	{
+		-- [spells] enabled: opt-in dynamic point lights for spells, casts, totems and auras.
+		name = "COMFYATMOSPHERE_SPELLS",
+		desc = "Spells, channeled casts, totems and auras cast dynamic coloured light into the air and onto nearby surfaces. Default OFF. Active Auras is opt-in.",
+		type = "checkbutton",
+		cvar = "comfySpells",
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_QUALITY",
+		desc = "Quality of magical spell lighting; sets starting defaults for Max Active Lights and Air Glow (1 Low: 4 lights, 2 Medium: 6 lights, 3 High: 8 lights + Air Glow ON; distance cap 45/55/65 yd).",
+		type = "slider",
+		cvar = "comfySpellQuality",
+		dependency = { "comfySpells", "1" },
+		minval = 1,
+		maxval = 3,
+		step = 1,
+	},
+	{
+		-- Percent: comfyatmos.dll divides by 100 for [spells] intensity.
+		name = "COMFYATMOSPHERE_SPELL_INTENSITY",
+		desc = "Brightness of magical spell lights as a percentage (0-200%).",
+		type = "slider",
+		cvar = "comfySpellIntensity",
+		dependency = { "comfySpells", "1" },
+		minval = 0,
+		maxval = 200,
+		step = 5,
+		numberLabels = 1,
+	},
+	{
+		-- Percent: comfyatmos.dll divides by 100 for [spells] radiusScale (100% centered).
+		name = "COMFYATMOSPHERE_SPELL_RADIUS",
+		desc = "Radius scale of magical spell lights as a percentage (0-200%, 100% default).",
+		type = "slider",
+		cvar = "comfySpellRadius",
+		dependency = { "comfySpells", "1" },
+		minval = 0,
+		maxval = 200,
+		step = 5,
+		numberLabels = 1,
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_MAX_LIGHTS",
+		desc = "Maximum number of active magical spell lights drawn at once (1-16). Lowering this saves GPU time in raids or cities.",
+		type = "slider",
+		cvar = "comfySpellMaxLights",
+		dependency = { "comfySpells", "1" },
+		minval = 1,
+		maxval = 16,
+		step = 1,
+		numberLabels = 1,
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_CASTING",
+		desc = "Cast dynamic spell light from all active cast-bar spells (Fireball, Frostbolt, Holy Light, Shadow Bolt, etc.) and channeled spells on you, other players, and NPCs.",
+		type = "checkbutton",
+		cvar = "comfySpellCasting",
+		dependency = { "comfySpells", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_PROJECTILES",
+		desc = "Emit colored light from flying spell projectiles, cast-bar glows, and impacts (Fireball, Frostbolt, Shadow Bolt, Arcane Missiles). Filters out static lamps and torches.",
+		type = "checkbutton",
+		cvar = "comfySpellProjectiles",
+		dependency = { "comfySpells", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_TOTEMS",
+		desc = "Cast dynamic spell light from shaman totems.",
+		type = "checkbutton",
+		cvar = "comfySpellTotems",
+		dependency = { "comfySpells", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_AURAS",
+		desc = "Cast dynamic spell light from active magical auras and buffs.",
+		type = "checkbutton",
+		cvar = "comfySpellAuras",
+		dependency = { "comfySpells", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_INCLUDE_BUFFS",
+		desc = "When Active Auras is ON, also light visible buffs without a continuous 3D aura effect (Frost Armor, Fortitude, Arcane Intellect). Hidden/stance/target-ring draws remain excluded.",
+		type = "checkbutton",
+		cvar = "comfySpellIncludeBuffs",
+		dependency = { "comfySpells", "1", "comfySpellAuras", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_AIR_GLOW",
+		desc = "Show volumetric glow in the air around magical spell lights. At least one of Air Glow or Surface Illumination must be ON.",
+		type = "checkbutton",
+		cvar = "comfySpellAirGlow",
+		dependency = { "comfySpells", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_SURFACE",
+		desc = "Illuminate nearby terrain, walls and characters with magical spell light. At least one of Air Glow or Surface Illumination must be ON.",
+		type = "checkbutton",
+		cvar = "comfySpellSurface",
+		dependency = { "comfySpells", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_WEAPON_ENCHANTS",
+		desc = "Emit subtle colored light from enchanted player weapons (Fiery Weapon, Icy Chill, Crusader, Lifestealing, etc.). Default OFF.",
+		type = "checkbutton",
+		cvar = "comfySpellWeaponEnchants",
+		dependency = { "comfySpells", "1" },
+	},
+	{
+		name = "COMFYATMOSPHERE_SPELL_GROUND_AOE",
+		desc = "Emit colored ground light from persistent AoE spell objects (Consecration, Rain of Fire, Flamestrike, Blizzard). Default OFF.",
+		type = "checkbutton",
+		cvar = "comfySpellGroundAoe",
+		dependency = { "comfySpells", "1" },
 	},
 	{
 		-- A percentage: comfyatmos.dll divides by 100 for [water] rain.
@@ -2747,6 +2958,7 @@ end
 local WINDOW_VALUE_TEXT = {
 	comfyAOQuality = { "Low", "Medium", "High" },
 	comfyVolumeQuality = { "Low", "Medium", "High" },
+	comfySpellQuality = { "Low", "Medium", "High" },
 	comfyShadowResolution = { "1024", "2048", "4096" },
 	comfyVolumeDownscale = { "Full", "Half", "Third", "Quarter" },
 	comfyAA = { "Off", "FXAA", "SMAA" },
@@ -2901,15 +3113,16 @@ local WINDOW_SECTIONS = {
 	{ "Fog", { "comfyMist", "comfyMistDensity", "comfyMistHeight", "comfyMistBrightness", "comfyMistSun", "comfyMistToward", "comfyMistHorizon",
 	           "comfyMistReach", "comfyMistSky", "comfyMistPatches", "comfyMistLow", "comfyMistWater",
 	           "comfyMistMorning", "comfyMistLamps", "comfyMistWind", "comfyMistWindDir" } },
-	{ "Lamps", { "comfyLamps", "comfyLampGlow", "comfyLampDistance", "comfyLampMaxLights", "comfyLampMaxDistance", "comfyLanternLight", "comfyTorchLight",
+	{ "Lamps", { "comfyLamps", "comfyLampGlow", "comfyLampDistance", "comfyLampMaxLights", "comfyLampMaxDistance", "comfyLanternLight", "comfyTorchLight", "comfyBrazierLight", "comfyCampfireLight", "comfyCarriedLight", "comfyTerrainLights",
 	             "comfyIndoorLamps", "comfyLampsDay", "comfyLighthouses", "comfyLighthouseBeam", "comfyLighthouseBeacon", "comfyLighthouseLength", "comfyLighthouseDistance", "comfyLighthouseWidth", "comfyLighthouseSpread", "comfyLighthouseSpeed", "comfyLighthouseTwoBeams", "comfyLighthouseGlint", "comfyLighthouseFace", "comfyLighthouseFaceTilt", "comfyLighthouseFaceSoft", "comfyLighthouseWaterWidth" } },
-	{ "Shadows", { "comfySunShadows", "comfySunShadowsWorld", "comfySunShadowsUnits", "comfyShadowLock",
+	{ "Spells", { "comfySpells", "comfySpellQuality", "comfySpellIntensity", "comfySpellRadius", "comfySpellMaxLights", "comfySpellCasting", "comfySpellProjectiles", "comfySpellTotems", "comfySpellAuras", "comfySpellIncludeBuffs", "comfySpellAirGlow", "comfySpellSurface", "comfySpellWeaponEnchants", "comfySpellGroundAoe" } },
+	{ "Shadows", { "comfySunShadows", "comfySunShadowsWorld", "comfySunShadowsTerrain", "comfySunShadowsBuildings", "comfySunShadowsTrees", "comfySunShadowsDoodads", "comfySunShadowsUnits", "comfyShadowLock",
 	               "comfyShadowTilt", "comfyShadowRiseFrom", "comfyShadowHighest", "comfySunShadowStrength", "comfySunShadowsNight",
-	               "comfySunShadowsUnitStrength", "comfySunShadowsBody", "comfyShadowOnWater", "comfySunGlide", "comfyTreeShade", "comfyFoliageShadeSize", "comfyFoliageShadeEdge", "comfyFoliageSelfShade", "comfyFoliageCreatureShadow", "comfySunlight", "comfyShadeTint",
+	               "comfySunShadowsUnitStrength", "comfyGameTerrainShadows", "comfySunShadowsBody", "comfyShadowOnWater", "comfySunGlide", "comfyTreeShade", "comfyFoliageShadeSize", "comfyFoliageShadeEdge", "comfyFoliageSelfShade", "comfyFoliageCreatureShadow", "comfySunlight", "comfyShadeTint",
 	               "comfySunTint", "comfyShadowResolution", "comfyShadowSoftness", "comfyShadowEvery",
 	               "comfyShadowNear", "comfyShadowRange", "comfyShadowMidRange", "comfyShadowMinTriangles", "comfyShadowFarEvery",
-	               "comfyShadowMidEvery", "comfyShadowTerrainLeaves", "comfyShadowHorizonDepth",
-	               "comfyAOEnabled", "comfyAOStrength", "comfyAORadius", "comfyAOBias", "comfyAODistance", "comfyAOQuality" } },
+	               "comfyAOEnabled", "comfyAOStrength", "comfyAORadius", "comfyAOBias", "comfyAODistance", "comfyAOQuality",
+	               "comfyShadowMidEvery", "comfyShadowTerrainLeaves", "comfyShadowHorizonDepth" } },
 	{ "Sky", { "comfyRays", "comfyRaysStrength", "comfyRaysSoften", "comfyRaysSmooth", "comfyRaysPasses" } },
 	{ "Night", { "comfyNightDarknessOn", "comfyNightDarkness", "comfyMoonlight", "comfyNightSky",
 	             "comfyRainDarkness", "comfyNightWeatherCompat", "comfyNightIndoors",
@@ -2929,7 +3142,7 @@ local WINDOW_MASTER = "comfyAtmosphere";
 -- Left out of this window: Debug View has the debug window (/atmos debug, the Debug button below).
 local WINDOW_LEFT_OUT = { comfyDebugView = true };
 local WINDOW_WIDTH = 246;
-local WINDOW_HEIGHT = 480;
+local WINDOW_HEIGHT = 528;    -- 480 until Off as ghost / Off in instances and search box
 local CONTENT_WIDTH = 198;
 local CHIP_HEIGHT = 20;     -- a section's word, as the ComfyUI bank's filters
 local CHIP_GAP = 0;
@@ -3103,6 +3316,21 @@ local function WindowSliderText(control)
 	getglobal(control.frame:GetName() .. "Text"):SetText(WindowLabel(o) .. ": " .. shown);
 end
 
+-- Changing Spell Light Quality resets the derived starting values for Max Active Lights and Air Glow.
+local function SyncSpellQualityDefaults()
+	local quality = GetCVar("comfySpellQuality");
+	if quality == "1" then
+		SetCVar("comfySpellMaxLights", "4");
+		SetCVar("comfySpellAirGlow", "0");
+	elseif quality == "2" then
+		SetCVar("comfySpellMaxLights", "6");
+		SetCVar("comfySpellAirGlow", "0");
+	elseif quality == "3" then
+		SetCVar("comfySpellMaxLights", "8");
+		SetCVar("comfySpellAirGlow", "1");
+	end
+end
+
 local function WindowRefresh()
 	if not window then
 		return;
@@ -3162,6 +3390,10 @@ local function WindowRefresh()
 						reason = "Disabled: requires Clouds ON.";
 					elseif depKey == "comfyCloudStyle" then
 						reason = "Disabled: only applies to the selected Cloud Style.";
+					elseif depKey == "comfySpells" then
+						reason = "Disabled: requires Spell Effects ON.";
+					elseif depKey == "comfySpellAuras" then
+						reason = "Disabled: requires Active Auras ON.";
 					else
 						reason = "Disabled: requires " .. depKey .. " = " .. depVal .. ".";
 					end
@@ -3254,6 +3486,9 @@ local function WindowTooltip()
 	end
 	if this.comfyDisabledReason then
 		GameTooltip:AddLine(this.comfyDisabledReason, GRAY_FONT_COLOR.r, GRAY_FONT_COLOR.g, GRAY_FONT_COLOR.b, 1);
+	end
+	if option.type ~= "checkbutton" and GetCVarDefault then
+		GameTooltip:AddLine("Right-click to reset to the default.", 0.6, 0.6, 0.6, 1);
 	end
 	GameTooltip:Show();
 end
@@ -3580,6 +3815,7 @@ local function WindowBuild()
 	local controlId = 0;
 	local function Add(option, parent, x, y, width)
 		controlId = controlId + 1;
+		local y0 = y;
 		local name = "ComfyAtmosphereWindowControl" .. controlId;
 		local control = { option = option };
 		if option.type == "button" then
@@ -3593,6 +3829,7 @@ local function WindowBuild()
 					this.comfyOption.onClick();
 				end
 			end);
+			control.dx, control.dy, control.height = 6, -4, 34;
 			control.frame = btn;
 			y = y - 34;
 		elseif option.type == "checkbutton" then
@@ -3605,6 +3842,7 @@ local function WindowBuild()
 				SetCVar(this.comfyOption.cvar, this:GetChecked() and "1" or "0");
 				WindowRefresh();
 			end);
+			control.dx, control.dy, control.height = 0, 0, 30;
 			control.frame = box;
 			y = y - 30;
 		else
@@ -3612,6 +3850,7 @@ local function WindowBuild()
 			slider:SetWidth(width - 16);
 			slider:SetHeight(17);
 			slider:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 8, y - 16);
+			control.dx, control.dy, control.height = 8, -16, 50;
 			slider:SetMinMaxValues(option.minval, option.maxval);
 			slider:SetValueStep(option.step);
 			local names = WINDOW_VALUE_TEXT[option.cvar];
@@ -3633,8 +3872,29 @@ local function WindowBuild()
 				else
 					SetCVar(o.cvar, tostring(outVal));
 				end
+				if o.cvar == "comfySpellQuality" then
+					SyncSpellQualityDefaults();
+				end
 				WindowSliderText(this.comfyControl);
 				WindowRefresh();
+			end);
+			-- Right-click puts the value back to the default (the ini's, as the Defaults button does, for this one slider).
+			slider:SetScript("OnMouseDown", function()
+				if arg1 == "RightButton" and GetCVarDefault then
+					local o = this.comfyOption;
+					local ok, value = pcall(GetCVarDefault, o.cvar);
+					if ok and value then
+						if o.cvar == "gxMultisample" then
+							pendingMsaaFormatIndex = nil;
+						else
+							SetCVar(o.cvar, value);
+						end
+						if o.cvar == "comfySpellQuality" then
+							SyncSpellQualityDefaults();
+						end
+						WindowRefresh();
+					end
+				end
 			end);
 			if option.cvar and string.find(option.cvar, "^comfyCloud") and not names then
 				slider:SetWidth(width - 86);
@@ -3666,6 +3926,7 @@ local function WindowBuild()
 			y = y - 50;
 		end
 		control.frame.comfyOption = option;
+		control.home, control.homeX, control.homeY = parent, x, y0;
 		control.frame:SetScript("OnEnter", WindowTooltip);
 		control.frame:SetScript("OnLeave", WindowTooltipHide);
 		table.insert(windowControls, control);
@@ -3681,9 +3942,58 @@ local function WindowBuild()
 		end
 		if option.cvar == WINDOW_MASTER and HasCVar(option.cvar) then
 			Add(option, window, 12, chipTop, CONTENT_WIDTH);
-			chipTop = chipTop - 30;
+			chipTop = chipTop - 26;
 		end
 	end
+
+	-- Off as ghost and Off in instances (saved in ComfyAtmosphereDB; synced by ComfyAtmosphereSyncDead).
+	do
+		local function MakeOffBox(name, x, label, field, tip)
+			local box = CreateFrame("CheckButton", name, window, "UICheckButtonTemplate");
+			box:SetWidth(22);
+			box:SetHeight(22);
+			box:SetPoint("TOPLEFT", window, "TOPLEFT", x, chipTop);
+			local text = getglobal(name .. "Text");
+			text:SetFontObject(GameFontNormalSmall);
+			text:SetText(label);
+			box:SetScript("OnShow", function()
+				this:SetChecked(ComfyAtmosphereDB and ComfyAtmosphereDB[field]);
+			end);
+			box:SetScript("OnClick", function()
+				if not ComfyAtmosphereDB then
+					ComfyAtmosphereDB = {};
+				end
+				ComfyAtmosphereDB[field] = this:GetChecked() and true or false;
+				ComfyAtmosphereSyncDead(false);
+			end);
+			box:SetScript("OnEnter", function()
+				GameTooltip:SetOwner(this, "ANCHOR_RIGHT");
+				GameTooltip:SetText(label, 1, 1, 1);
+				GameTooltip:AddLine(tip, NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b, 1);
+				GameTooltip:Show();
+			end);
+			box:SetScript("OnLeave", WindowTooltipHide);
+			box:SetChecked(ComfyAtmosphereDB and ComfyAtmosphereDB[field]);
+		end
+		MakeOffBox("ComfyAtmosphereWindowOffWhenDead", 16, "Off as ghost", "offWhenDead",
+			"Turns every atmosphere effect off while you are a ghost, and back on when you are alive.");
+		MakeOffBox("ComfyAtmosphereWindowOffInInstances", 116, "Off in instances", "offInInstances",
+			"Turns every atmosphere effect off inside dungeons, raids and battlegrounds.");
+		chipTop = chipTop - 24;
+	end
+
+	-- Search box above the section tabs.
+	local search = CreateFrame("EditBox", "ComfyAtmosphereWindowSearch", window, "InputBoxTemplate");
+	search:SetWidth(WINDOW_WIDTH - 48);
+	search:SetHeight(20);
+	search:SetPoint("TOPLEFT", window, "TOPLEFT", 20, chipTop - 2);
+	search:SetAutoFocus(false);
+	search:SetMaxLetters(40);
+	local searchHint = search:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall");
+	searchHint:SetPoint("LEFT", search, "LEFT", 2, 0);
+	searchHint:SetText("Search settings");
+	search.hint = searchHint;
+	chipTop = chipTop - 26;
 
 	-- The sections: a word each, as the ComfyUI bank's filters are (Storage.lua), flowing across and
 	-- wrapping. The chosen one has a gold ground of its own: LockHighlight draws what hovering draws.
@@ -3731,7 +4041,7 @@ local function WindowBuild()
 	for _, option in ipairs(ENTRIES) do
 		if option.cvar ~= WINDOW_MASTER and not WINDOW_LEFT_OUT[option.cvar] and (option.type == "button" or HasCVar(option.cvar)) then
 			local t = sectionOf[option.cvar] or others;
-			if not string.find(option.cvar or "", "^comfyCloud") and WINDOW_SECTIONS[t][1] ~= "Night" then
+			if not string.find(option.cvar or "", "^comfyCloud") and WINDOW_SECTIONS[t][1] ~= "Night" and WINDOW_SECTIONS[t][1] ~= "Spells" then
 				if option.cvar == "comfyAOEnabled" then
 					local hdr = contents[t]:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall");
 					hdr:SetPoint("TOPLEFT", contents[t], "TOPLEFT", 4, heights[t] - 8);
@@ -3739,6 +4049,7 @@ local function WindowBuild()
 					heights[t] = heights[t] - 24;
 				end
 				heights[t] = Add(option, contents[t], 0, heights[t], CONTENT_WIDTH);
+				windowControls[table.getn(windowControls)].tab = t;
 			end
 		end
 	end
@@ -3882,6 +4193,7 @@ local function WindowBuild()
 			for _, cvar in ipairs({ "comfyNightDarkness", "comfyMoonlight", "comfyNightSky" }) do
 				if entryByCvar[cvar] and HasCVar(cvar) then
 					py = Add(entryByCvar[cvar], parent, 0, py, CONTENT_WIDTH);
+					windowControls[table.getn(windowControls)].tab = t;
 				end
 			end
 
@@ -3890,6 +4202,7 @@ local function WindowBuild()
 			for _, cvar in ipairs({ "comfyRainDarkness", "comfyNightWeatherCompat", "comfyNightIndoors" }) do
 				if entryByCvar[cvar] and HasCVar(cvar) then
 					py = Add(entryByCvar[cvar], parent, 0, py, CONTENT_WIDTH);
+					windowControls[table.getn(windowControls)].tab = t;
 				end
 			end
 
@@ -3898,12 +4211,86 @@ local function WindowBuild()
 			for _, cvar in ipairs({ "comfyNightStrength", "comfyNightDusk", "comfyNightDawn", "comfyNightFade" }) do
 				if entryByCvar[cvar] and HasCVar(cvar) then
 					py = Add(entryByCvar[cvar], parent, 0, py, CONTENT_WIDTH);
+					windowControls[table.getn(windowControls)].tab = t;
+				end
+			end
+
+			heights[t] = py;
+		elseif section[1] == "Spells" then
+			local parent = contents[t];
+			local py = heights[t];
+
+			local function SpellHeader(text)
+				local hdr = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall");
+				hdr:SetPoint("TOPLEFT", parent, "TOPLEFT", 4, py - 2);
+				hdr:SetText(text);
+				py = py - 16;
+			end
+
+			SpellHeader("Spell Effects");
+			if entryByCvar["comfySpells"] and HasCVar("comfySpells") then
+				py = Add(entryByCvar["comfySpells"], parent, 0, py, CONTENT_WIDTH);
+				windowControls[table.getn(windowControls)].tab = t;
+			end
+
+			py = py - 4;
+			SpellHeader("Quality & Range");
+			for _, cvar in ipairs({ "comfySpellQuality", "comfySpellIntensity", "comfySpellRadius", "comfySpellMaxLights" }) do
+				if entryByCvar[cvar] and HasCVar(cvar) then
+					py = Add(entryByCvar[cvar], parent, 0, py, CONTENT_WIDTH);
+					windowControls[table.getn(windowControls)].tab = t;
+				end
+			end
+
+			py = py - 4;
+			SpellHeader("Sources & Effects");
+			for _, cvar in ipairs({ "comfySpellCasting", "comfySpellProjectiles", "comfySpellTotems", "comfySpellAuras", "comfySpellIncludeBuffs", "comfySpellAirGlow", "comfySpellSurface", "comfySpellWeaponEnchants", "comfySpellGroundAoe" }) do
+				if entryByCvar[cvar] and HasCVar(cvar) then
+					py = Add(entryByCvar[cvar], parent, 0, py, CONTENT_WIDTH);
+					windowControls[table.getn(windowControls)].tab = t;
 				end
 			end
 
 			heights[t] = py;
 		elseif WINDOW_SECTIONS[t][1] == "Time" then
 			heights[t] = TimeSectionBuild(contents[t], heights[t], CONTENT_WIDTH);
+		end
+	end
+	-- A "Reset this page" button at the foot of each non-Clouds page (Clouds manages its own dynamic height).
+	if GetCVarDefault then
+		for t = 1, count do
+			if WINDOW_SECTIONS[t][1] ~= "Clouds" and WINDOW_SECTIONS[t][1] ~= "Presets" then
+				local reset = CreateFrame("Button", "ComfyAtmosphereWindowReset" .. t, contents[t], "UIPanelButtonTemplate");
+				reset:SetWidth(120);
+				reset:SetHeight(22);
+				reset:SetPoint("TOPLEFT", contents[t], "TOPLEFT", 8, heights[t] - 8);
+				reset:SetText("Reset this page");
+				GreyButton(reset);
+				reset.comfyTab = t;
+				reset:SetScript("OnClick", function()
+					for _, control in ipairs(windowControls) do
+						if control.tab == this.comfyTab and control.option.cvar then
+							local ok, value = pcall(GetCVarDefault, control.option.cvar);
+							if ok and value then
+								if control.option.cvar == "gxMultisample" then
+									pendingMsaaFormatIndex = nil;
+								end
+								SetCVar(control.option.cvar, value);
+							end
+						end
+					end
+					WindowRefresh();
+				end);
+				reset:SetScript("OnEnter", function()
+					GameTooltip:SetOwner(this, "ANCHOR_RIGHT");
+					GameTooltip:SetText("Reset this page", 1, 1, 1);
+					GameTooltip:AddLine("Puts every setting on this page back to its default. Other pages are left as they are.",
+						NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b, 1);
+					GameTooltip:Show();
+				end);
+				reset:SetScript("OnLeave", WindowTooltipHide);
+				heights[t] = heights[t] - 34;
+			end
 		end
 	end
 	for t = 1, count do
@@ -3947,10 +4334,86 @@ local function WindowBuild()
 		getglobal(scroll:GetName() .. "ScrollBar"):SetValue(0);
 		window.comfyTab = t;
 	end
-	for t = 1, count do
-		chips[t]:SetScript("OnClick", function() Choose(this.comfyTab); end);
-	end
 	Choose(window.comfyTab or 1);
+
+	-- Search results frame: reparents matching non-master settings temporarily while searching.
+	local results = CreateFrame("Frame", "ComfyAtmosphereWindowResults", scroll);
+	results:SetWidth(CONTENT_WIDTH);
+	results:Hide();
+	local searching = false;
+	local function Place(control, parent, x, y)
+		local f = control.frame;
+		f:SetParent(parent);
+		f:ClearAllPoints();
+		f:SetPoint("TOPLEFT", parent, "TOPLEFT", x + control.dx, y + control.dy);
+		f:SetFrameLevel(parent:GetFrameLevel() + 1);
+		if control.edit then
+			control.edit:SetParent(parent);
+			control.edit:SetFrameLevel(parent:GetFrameLevel() + 1);
+		end
+	end
+	local function SearchApply()
+		local raw = search:GetText() or "";
+		local text = string.lower(raw);
+		search.hint:SetText(raw == "" and "Search settings" or "");
+		if text == "" then
+			if searching then
+				searching = false;
+				for _, control in ipairs(windowControls) do
+					if control.option.cvar and control.option.cvar ~= WINDOW_MASTER then
+						Place(control, control.home, control.homeX, control.homeY);
+					end
+				end
+				results:Hide();
+				Choose(window.comfyTab or 1);
+			end
+			return;
+		end
+		searching = true;
+		for k = 1, count do
+			contents[k]:Hide();
+			chips[k].sel:Hide();
+			chips[k].text:SetTextColor(0.7, 0.7, 0.7);
+		end
+		local y = -4;
+		for _, control in ipairs(windowControls) do
+			local option = control.option;
+			if option.cvar and option.cvar ~= WINDOW_MASTER then
+				local hay = string.lower(WindowLabel(option) .. " " .. (option.desc or ""));
+				if string.find(hay, text, 1, true) then
+					Place(control, results, 0, y);
+					control.frame:Show();
+					if control.edit then control.edit:Show(); end
+					y = y - control.height;
+				else
+					Place(control, control.home, control.homeX, control.homeY);
+				end
+			end
+		end
+		results:SetHeight(-y + 8);
+		results:Show();
+		scroll:SetScrollChild(results);
+		scroll:UpdateScrollChildRect();
+		getglobal(scroll:GetName() .. "ScrollBar"):SetValue(0);
+	end
+	search:SetScript("OnTextChanged", SearchApply);
+	search:SetScript("OnEscapePressed", function()
+		if this:GetText() ~= "" then
+			this:SetText("");
+		end
+		this:ClearFocus();
+	end);
+	search:SetScript("OnEnterPressed", function() this:ClearFocus(); end);
+	for t = 1, count do
+		chips[t]:SetScript("OnClick", function()
+			local tab = this.comfyTab;
+			if searching then
+				search:SetText("");
+				SearchApply();
+			end
+			Choose(tab);
+		end);
+	end
 
 	-- The values comfyatmos.dll registered the CVars with, which are comfyatmos.ini's. GetCVarDefault is
 	-- not in every 1.12 client, so the button is only there where it is.
@@ -4568,6 +5031,86 @@ local function SyncUnitShadow(logout)
 	SetCVar("shadowLOD", off and "0" or GetCVarDefault("shadowLOD"));
 end
 
+-- Terrain shadows (the CVar mapShadows): the terrain's baked shadow disagrees with ours, so while effects are on
+-- it is held at 0 unless Game Terrain Shadows is ticked. Restored on logout / off.
+local mapShadowsSaved = nil;
+local mapShadowsApplied = false;
+
+local function SyncMapShadows(logout)
+	if not ConsoleExec then
+		return;
+	end
+	local now = GetCVar("mapShadows");
+	if now == nil then
+		return;
+	end
+	local on = not logout and (not HasCVar("comfyAtmosphere") or GetCVar("comfyAtmosphere") == "1")
+		and not (HasCVar("comfyGameTerrainShadows") and GetCVar("comfyGameTerrainShadows") == "1");
+	if on then
+		if now ~= "0" or not mapShadowsApplied then
+			if mapShadowsSaved == nil and now ~= "0" then
+				mapShadowsSaved = now;
+			end
+			mapShadowsApplied = true;
+			ConsoleExec("mapShadows 0");
+		end
+	elseif mapShadowsApplied then
+		ConsoleExec("mapShadows " .. (mapShadowsSaved or now or "0"));
+		mapShadowsSaved = nil;
+		mapShadowsApplied = false;
+	end
+end
+
+-- Off as ghost / Off in instances: saved in ComfyAtmosphereDB. deadForced is true only while this code holds
+-- comfyAtmosphere at 0, so a master toggled off manually is never turned back on.
+local deadForced = false;
+local INSTANCE_ZONES = {};
+for _, zone in ipairs({
+	"Ragefire Chasm", "Wailing Caverns", "The Deadmines", "Shadowfang Keep", "Blackfathom Deeps",
+	"The Stockade", "Gnomeregan", "Razorfen Kraul", "Razorfen Downs", "Scarlet Monastery", "Uldaman",
+	"Zul'Farrak", "Maraudon", "The Temple of Atal'Hakkar", "Blackrock Depths", "Blackrock Spire",
+	"Dire Maul", "Scholomance", "Stratholme", "Molten Core", "Blackwing Lair", "Onyxia's Lair",
+	"Zul'Gurub", "Ruins of Ahn'Qiraj", "Ahn'Qiraj", "Temple of Ahn'Qiraj", "Naxxramas",
+	"Warsong Gulch", "Arathi Basin", "Alterac Valley",
+	"Stormwind Vault", "Hateforge Quarry", "Dragonmaw Retreat", "Lower Karazhan Halls", "Karazhan",
+	"Gilneas City", "Crescent Grove", "The Black Morass", "Emerald Sanctum", "Tower of Karazhan",
+	"Karazhan Crypt", "Stormwrought Ruins", "Glittermurk Mines", "Timbermaw Hold",
+}) do
+	INSTANCE_ZONES[zone] = true;
+end
+
+local function InInstance()
+	if IsInInstance then
+		local inside = IsInInstance();
+		return inside and inside ~= 0 and true or false;
+	end
+	return INSTANCE_ZONES[GetRealZoneText() or ""] and true or false;
+end
+
+function ComfyAtmosphereSyncDead(logout)
+	if not HasCVar("comfyAtmosphere") then
+		return;
+	end
+	local db = ComfyAtmosphereDB;
+	local want = not logout and db and ((db.offWhenDead and UnitIsGhost("player"))
+		or (db.offInInstances and InInstance())) and true or false;
+	if want and not deadForced then
+		if GetCVar("comfyAtmosphere") == "1" then
+			deadForced = true;
+			SetCVar("comfyAtmosphere", "0");
+			if WindowRefresh then
+				WindowRefresh();
+			end
+		end
+	elseif not want and deadForced then
+		deadForced = false;
+		SetCVar("comfyAtmosphere", "1");
+		if WindowRefresh then
+			WindowRefresh();
+		end
+	end
+end
+
 local syncFrame = CreateFrame("Frame");
 syncFrame:Hide();
 local syncWait = 0;
@@ -4578,6 +5121,8 @@ syncFrame:SetScript("OnUpdate", function()
 	end
 	syncWait = 0.5;
 	SyncUnitShadow(false);
+	SyncMapShadows(false);
+	ComfyAtmosphereSyncDead(false);
 end);
 
 -- The minimap button (2026-10-17, the owner). Left-click opens the settings window, as /atmos does.
@@ -4586,12 +5131,71 @@ end);
 -- from the right, counter-clockwise. The button is made only when the DLL is loaded, as the page is.
 local MINIMAP_RADIUS = 80;
 local minimapButton = nil;
+local MinimapButtonApply;
 
 local function MinimapButtonPlace()
 	local angle = math.rad(ComfyAtmosphereDB.minimapAngle);
 	minimapButton:ClearAllPoints();
 	minimapButton:SetPoint("CENTER", Minimap, "CENTER",
 		MINIMAP_RADIUS * math.cos(angle), MINIMAP_RADIUS * math.sin(angle));
+end
+
+-- This client may lack UIDropDownMenu_CreateInfo (the 1.12 menu takes a plain table).
+local function MenuInfo()
+	if UIDropDownMenu_CreateInfo then
+		return UIDropDownMenu_CreateInfo();
+	end
+	return {};
+end
+
+-- A page in the ClassicAPI (or any Interface Options style) panel, for clients without the Video >
+-- Atmosphere page: a button that opens the settings window and a minimap button toggle.
+local function AddOptionsPage()
+	local panel = CreateFrame("Frame", "ComfyAtmosphereOptionsPanel", UIParent);
+	panel.name = "ComfyAtmosphere";
+	local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge");
+	title:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, -16);
+	title:SetText("ComfyAtmosphere");
+	local text = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight");
+	text:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8);
+	text:SetText("Fog, light, shadow, water and grass settings. Also /atmos.");
+	local button = CreateFrame("Button", "ComfyAtmosphereOptionsOpen", panel, "UIPanelButtonTemplate");
+	button:SetWidth(180);
+	button:SetHeight(24);
+	button:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -12);
+	button:SetText("Open settings");
+	button:SetScript("OnClick", function()
+		if not window or not window:IsShown() then
+			WindowToggle();
+		end
+	end);
+	-- A toggle for the minimap button; ComfyAtmosphereDB.minimapHidden keeps the choice.
+	local ok, check = pcall(CreateFrame, "CheckButton", "ComfyAtmosphereOptionsMinimap", panel, "OptionsCheckButtonTemplate");
+	if ok and check then
+		check:SetPoint("TOPLEFT", button, "BOTTOMLEFT", 0, -12);
+		local label = getglobal("ComfyAtmosphereOptionsMinimapText");
+		if label then
+			label:SetText("Show minimap button");
+		end
+		check:SetScript("OnShow", function()
+			this:SetChecked(not (ComfyAtmosphereDB and ComfyAtmosphereDB.minimapHidden));
+		end);
+		check:SetScript("OnClick", function()
+			if not ComfyAtmosphereDB then
+				ComfyAtmosphereDB = {};
+			end
+			ComfyAtmosphereDB.minimapHidden = not this:GetChecked() and true or nil;
+			MinimapButtonApply();
+		end);
+	end
+	if InterfaceOptions_AddCategory then
+		InterfaceOptions_AddCategory(panel);
+		return true;
+	elseif Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
+		Settings.RegisterAddOnCategory(Settings.RegisterCanvasLayoutCategory(panel, panel.name));
+		return true;
+	end
+	return false;
 end
 
 local function MinimapMenuInit()
@@ -4603,12 +5207,12 @@ local function MinimapMenuInit()
 	};
 	-- Every row keeps the room for a tick, Probe and the title too: the client moves the text of a row
 	-- with notCheckable 27 pixels to the left, out of line with the others.
-	local info = UIDropDownMenu_CreateInfo();
+	local info = MenuInfo();
 	info.text = "Atmosphere";
 	info.isTitle = 1;
 	UIDropDownMenu_AddButton(info);
 	for _, entry in ipairs(entries) do
-		info = UIDropDownMenu_CreateInfo();
+		info = MenuInfo();
 		info.text = entry[1];
 		info.func = entry[2];
 		info.checked = entry[3] and 1 or nil;
@@ -4645,17 +5249,22 @@ local function MinimapButtonBuild()
 	border:SetHeight(53);
 	border:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0);
 
-	local menu = CreateFrame("Frame", "ComfyAtmosphereMinimapMenu", UIParent, "UIDropDownMenuTemplate");
-	UIDropDownMenu_Initialize(menu, MinimapMenuInit, "MENU");
+	local menu = nil;
+	if UIDropDownMenu_Initialize and ToggleDropDownMenu then
+		menu = CreateFrame("Frame", "ComfyAtmosphereMinimapMenu", UIParent, "UIDropDownMenuTemplate");
+		UIDropDownMenu_Initialize(menu, MinimapMenuInit, "MENU");
+	end
 
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp");
 	b:RegisterForDrag("LeftButton");
 	b:SetScript("OnClick", function()
 		GameTooltip:Hide();
-		if arg1 == "RightButton" then
+		if arg1 == "RightButton" and menu then
 			ToggleDropDownMenu(1, nil, menu, "cursor");
 		else
-			CloseDropDownMenus();
+			if CloseDropDownMenus then
+				CloseDropDownMenus();
+			end
 			WindowToggle();
 		end
 	end);
@@ -4684,6 +5293,20 @@ local function MinimapButtonBuild()
 	b:SetScript("OnLeave", function() GameTooltip:Hide(); end);
 
 	MinimapButtonPlace();
+	MinimapButtonApply();
+end
+
+-- Shows or hides the button as ComfyAtmosphereDB.minimapHidden says.
+MinimapButtonApply = function()
+	if not minimapButton then
+		return;
+	end
+	if ComfyAtmosphereDB and ComfyAtmosphereDB.minimapHidden then
+		GameTooltip:Hide();
+		minimapButton:Hide();
+	else
+		minimapButton:Show();
+	end
 end
 
 local frame = CreateFrame("Frame");
@@ -4698,17 +5321,20 @@ frame:SetScript("OnEvent", function()
 	end
 	if event == "PLAYER_LOGOUT" then
 		syncFrame:Hide();
+		ComfyAtmosphereSyncDead(true);
 		SyncUnitShadow(true);
+		SyncMapShadows(true);
 		if HasCVar("comfyTimeSet") then
 			SetCVar("comfyTimeSet", "");
 		end
 		return;
 	end
-	if not AddControls() then
+	if not AddControls() and not AddOptionsPage() then
 		DEFAULT_CHAT_FRAME:AddMessage(
 			"|cff88cc88comfyatmosphere|r: this client's options panel has no page for the settings. "
 			.. "Type /atmos to open them.");
 	end
+	SyncMapShadows(false);
 	MinimapButtonBuild();
 	syncFrame:Show();
 end);

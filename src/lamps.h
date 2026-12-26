@@ -25,8 +25,10 @@ struct LampLight
     float reach;        // yards
     float dist;         // yards from the camera
     int   kind;         // 0 = a client point light (torch, brazier), 1 = a glow sprite (lamppost)
-    bool  fire;         // a torch, brazier or campfire: [lamps] torchLight; otherwise a lamp: lanternLight
+    bool  fire;         // a torch, brazier or campfire: per-kind fire slider; otherwise a lamp: lanternLight
+    int   fireKind;     // for a fire: 1 torch, 2 brazier, 3 campfire (fire pit, bonfire, fireplace), 4 carried (the game's own light); else 0
     bool  fill;         // a building's light for the floor under a lamp: lights surfaces, draws no glow
+    bool  spell;        // a spell light (spells_light.cpp): uses [spells] intensity/airGlow/surface instead of [lamps]
 };
 
 void LampsProbe(IDirect3DDevice9* dev);                  // F12: open a window of kWindow frames

@@ -58,6 +58,7 @@
 #include "depth.h"
 #include "lampglow.h"
 #include "lamps.h"
+#include "spells_light.h"
 #include "beacon.h"
 #include "shadow.h"
 #include "sun.h"
@@ -69,6 +70,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace
 {
@@ -134,8 +136,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         }
     }
 #endif
-    // Nothing but a plain number in 0..16 leaves here: a NaN fails both tests.
-    sum = (sum >= 0.0 && sum < 16.0) ? sum : 0.0;
+    // Soft-knee above 2.0 prevents >= 16 blackout cliff and burst whiteout while leaving 0..2 lamps bit-identical.
+    sum = (sum >= 0.0 && sum < 64.0) ? sum : 0.0;
+    float3 excess = max(sum - 2.0, 0.0);
+    sum = min(sum, 2.0) + excess / (1.0 + excess * 0.5);
     return float4(sum, 0.0);
 }
 )HLSL";
@@ -152,6 +156,9 @@ float4 gInv3 : register(c3);
 float4 gZ    : register(c4);        // the world viewport's MinZ, 1 / (MaxZ - MinZ), the night's factor on the
 float4 gN    : register(c5);        // world (gZ.zw, gN.x) and on the sky (gN.yzw)
 float4 gTexel : register(c6);       // one pixel in uv: 1 / width, 1 / height
+float4 gRoom0 : register(c76);      // the room you stand in: middle camera-relative, w = exemption weight
+float4 gRoom1 : register(c77);      // its half sizes (padded)
+float4 gRoom2 : register(c78);      // turn to room local x and y
 #if NL > 0
 float4 gPos[NL] : register(c8);      // each light: camera-relative position, 1 / reach^2
 float4 gCol[NL] : register(c40);     // each light: colour x gain x fade
@@ -180,6 +187,14 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     N = dot(N, P) > 0.0 ? -N : N;
     float3 dark = float3(gZ.zw, gN.x);
     float3 sky  = gN.yzw;
+    // Inside the room you stand in the world is not darkened; outside (seen through doors/windows) stays dark.
+    [branch] if (gRoom0.w > 0.0)
+    {
+        float3 rd   = P - gRoom0.xyz;
+        float3 loc  = float3(rd.x * gRoom2.x + rd.y * gRoom2.y, rd.x * gRoom2.z + rd.y * gRoom2.w, rd.z);
+        float  out_ = length(max(abs(loc) - gRoom1.xyz, 0.0));
+        dark = lerp(dark, float3(1.0, 1.0, 1.0), gRoom0.w * saturate(1.0 - out_));
+    }
     float  da   = min(min(min(dark.r, dark.g), dark.b), 1.0);
     float  sa   = min(min(min(sky.r, sky.g), sky.b), 1.0);
     if (raw >= 0.99999)
@@ -200,7 +215,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         }
     }
 #endif
-    sum = (sum >= 0.0 && sum < 16.0) ? sum : 0.0;
+    // Soft-knee above 2.0 prevents >= 16 blackout cliff and burst whiteout while leaving 0..2 lamps bit-identical.
+    sum = (sum >= 0.0 && sum < 64.0) ? sum : 0.0;
+    float3 excess = max(sum - 2.0, 0.0);
+    sum = min(sum, 2.0) + excess / (1.0 + excess * 0.5);
     return float4(sum + dark - da, da);
 }
 )HLSL";
@@ -328,12 +346,17 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ALPHATESTENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND,
         D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_CULLMODE, D3DRS_FOGENABLE, D3DRS_STENCILENABLE,
         D3DRS_SCISSORTESTENABLE, D3DRS_COLORWRITEENABLE, D3DRS_SRGBWRITEENABLE,
+        D3DRS_CLIPPLANEENABLE, D3DRS_FILLMODE, D3DRS_MULTISAMPLEMASK, D3DRS_SEPARATEALPHABLENDENABLE,
     };
     constexpr int kTouchedCount = sizeof(kTouched) / sizeof(kTouched[0]);
 
     float  g_dayInside = 0.0f;
     double g_dayLast = 0.0;
     float  g_darkInside = 0.0f;
+    float  g_darkRoom[10] = {};
+    struct Faded { float abs[3]; float wg, ws; bool seen, admG, admS; };
+    std::vector<Faded> g_faded;
+    double g_fadeTime = 0.0;
     double g_darkLast = 0.0;
     float  g_weatherDark = 0.0f;
     double g_weatherLast = 0.0;
@@ -360,24 +383,36 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     }
 
     // The night's factor on the world (world[3]) and on the sky (sky[3]), each channel 0..~1.4. False when
-    // it is 1 everywhere: disabled, by day, with [night] darkness and tint at 0, or inside a building.
-    // Walking in or out eases over about half a second, so the change does not jump.
-    bool NightDark(float world[3], float sky[3])
+    // it is 1 everywhere: disabled, by day, or with [night] darkness and tint at 0. When indoors with
+    // [night] indoors off, only the room's own box is exempt so the outside stays dark through doors/windows.
+    bool NightDark(float world[3], float sky[3], const float cam[3], float room[12])
     {
+        for (int i = 0; i < 12; ++i)
+            room[i] = 0.0f;
         const NightSettings& n = g_cfg.night;
         if (!n.enabled)
             return false;
         float hour = 0.0f;
         const float w = (n.darkness > 0.0f || n.tint > 0.0f) && ClientHour(hour) ? NightWeight(hour) : 0.0f;
         const double now = Now();
-        float pl[3];
-        const float target = !n.indoors && ClientPlayer(pl) && MapIndoors(pl) ? 1.0f : 0.0f;
+        float pl[3], box[10];
+        const bool in = !n.indoors && ClientPlayer(pl) && MapIndoors(pl, nullptr, 0, box);
+        if (in)
+            memcpy(g_darkRoom, box, sizeof(g_darkRoom));
+        const float target = in ? 1.0f : 0.0f;
         const float step = g_darkLast > 0.0 ? static_cast<float>(1.0 - exp(-(now - g_darkLast) / 0.15)) : 1.0f;
         g_darkInside += (target - g_darkInside) * (step < 0.0f ? 0.0f : (step > 1.0f ? 1.0f : step));
         g_darkLast = now;
-        const float k = w * (1.0f - g_darkInside);
+        const float k = w;
         if (k <= 1e-3f)
             return false;
+        if (g_darkInside > 1e-3f)
+        {
+            room[0] = g_darkRoom[0] - cam[0]; room[1] = g_darkRoom[1] - cam[1]; room[2] = g_darkRoom[2] - cam[2];
+            room[3] = g_darkInside;
+            room[4] = g_darkRoom[3]; room[5] = g_darkRoom[4]; room[6] = g_darkRoom[5];
+            room[8] = g_darkRoom[6]; room[9] = g_darkRoom[7]; room[10] = g_darkRoom[8]; room[11] = g_darkRoom[9];
+        }
         // The moonlight's hue, at the brightness of white.
         float moon[3] = { ((n.moonColor >> 16) & 0xFF) / 255.0f, ((n.moonColor >> 8) & 0xFF) / 255.0f,
                           (n.moonColor & 0xFF) / 255.0f };
@@ -419,13 +454,17 @@ static bool LampsOn()
 
 bool LampGlowActive()
 {
+    if (g_failed)
+        return false;
     const NightSettings& n = g_cfg.night;
-    return !g_failed && (LampsOn() || (n.enabled && (n.darkness > 0.0f || n.tint > 0.0f))) && VolumeLightActive();
+    const bool lampsOrNight = (LampsOn() || (n.enabled && (n.darkness > 0.0f || n.tint > 0.0f))) && VolumeLightActive();
+    const bool spells = SpellLightActive() && DepthWorldTexture() != nullptr;
+    return lampsOrNight || spells;
 }
 
 bool LampGlowWantsLights()
 {
-    return LampsOn() && LampGlowActive();
+    return !g_failed && LampsOn() && VolumeLightActive();
 }
 
 namespace
@@ -514,13 +553,14 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
     D3DMATRIX camVP, inv;
     Mul(view, proj, camVP);
 
+    const bool allowLampsOrNight = (LampsOn() || (g_cfg.night.enabled && (g_cfg.night.darkness > 0.0f || g_cfg.night.tint > 0.0f))) && VolumeLightActive();
     // Gather up to kLampsMax nearest lights so per-tile overflow splitting (perTile <= kTileLights) can run.
     const int maxGather = kLampsMax;
     static LampLight lights[kLampsMax];
-    int found = LampsOn() ? LampsGather(cam, camVP, lights, maxGather) : 0;
+    int found = (allowLampsOrNight && LampsOn()) ? LampsGather(cam, camVP, lights, maxGather) : 0;
     // The lighthouses' lamps (2026-10-05, the owner): each lights the surfaces round it, the tower's top and the
     // rocks below, so Night Darkness is cut round it as round a street lamp. A fill light: the glow is beacon.cpp's.
-    if (LampsOn())
+    if (allowLampsOrNight && LampsOn())
     {
         float lh[4][3], fades[4];
         const int nl = BeaconLamps(lh, 4, fades);
@@ -538,13 +578,19 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
             L.reach = ls.surfaceReach;
             L.kind = 1;
             L.fire = false;
+            L.fireKind = 0;
             L.fill = true;
+            L.spell = false;
         }
     }
+    const int staticFound = found;
+    if (SpellLightActive() && found < maxGather)
+        found += SpellsGather(cam, camVP, lights + found, maxGather - found, lights, staticFound);
     // The night's darkness, drawn in the pass that lights surfaces. Not in a debug view: those show one part
-    // alone, over black.
-    float darkWorld[3] = { 1.0f, 1.0f, 1.0f }, darkSky[3] = { 1.0f, 1.0f, 1.0f };
-    const bool dark = !l.debug && NightDark(darkWorld, darkSky);
+    // alone, over black. Keep gated on allowLampsOrNight so enabling Spell Effects alone with Volume off
+    // does not unexpectedly turn on Night Darkness.
+    float darkWorld[3] = { 1.0f, 1.0f, 1.0f }, darkSky[3] = { 1.0f, 1.0f, 1.0f }, darkRoom[12] = {};
+    const bool dark = allowLampsOrNight && !l.debug && NightDark(darkWorld, darkSky, cam, darkRoom);
 
     const float scale = DayScale();
     // debug shows the same glow, over black, so its shape can be seen as it is drawn.
@@ -567,7 +613,7 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
         {
             // Faded over the far half of the fog, stretched by [lamps] fogReach (Lamp Distance): in Duskwood's
             // short fog a lamppost 96 yards off was left at 8% and looked unlit (2026-09-30).
-            const float end = fogEnd * l.fogReach;
+            const float end = L.spell ? fogEnd * (std::max)(l.fogReach, 1.0f) : fogEnd * l.fogReach;
             v = (end - L.dist) / (0.5f * end);
             v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
         }
@@ -578,19 +624,35 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
         {
             const float half[3] = { 0.5f * L.pos[0], 0.5f * L.pos[1], 0.5f * L.pos[2] };
             const float at = FogThicknessAt(L.pos);
-            v *= expf(-fogDensity * FogThicknessAt(half) * L.dist) * (1.0f + g_cfg.fog.lampMist * at);
+            const float mistMul = L.spell ? (std::min)(1.0f + g_cfg.fog.lampMist * at, 2.0f) : (1.0f + g_cfg.fog.lampMist * at);
+            v *= expf(-fogDensity * FogThicknessAt(half) * L.dist) * mistMul;
             mist[i] = at;
         }
         vis[i] = v;
-        // Every light lights surfaces. Until 2026-10-01 the client's own lights did not, since the client lights
-        // with them already: but only its models, never the ground or a wall, so the street round a guard's
-        // torch or a brazier stayed dark. A model near one of them is lit by both. Fires and lamps each have a
-        // share (Torch Light, Lantern Light): at full strength the fires were too bright, and a camp's torches
-        // outshone the lampposts beside it.
-        const float share = L.fire ? l.torchLight : l.lanternLight;
-        const float k = gain * l.density * v * share, ks = sgain * (v < 1.0f ? v : 1.0f) * share;
-        glows[i]  = (k > 0.0f || l.debug) && !L.fill;
-        shines[i] = ks > 0.0f && l.surface > 0.0f;
+        float k = 0.0f, ks = 0.0f;
+        if (L.spell)
+        {
+            k  = 0.045f * v;
+            ks = (v < 1.0f ? v : 1.0f);
+            glows[i]  = g_cfg.spells.airGlow && k > 0.0f;
+            shines[i] = g_cfg.spells.surface && ks > 0.0f;
+        }
+        else
+        {
+            // Every light lights surfaces. Until 2026-10-01 the client's own lights did not, since the client lights
+            // with them already: but only its models, never the ground or a wall, so the street round a guard's
+            // torch or a brazier stayed dark. A model near one of them is lit by both. Fires and lamps each have a
+            // share (Torch Light, Lantern Light): at full strength the fires were too bright, and a camp's torches
+            // outshone the lampposts beside it.
+            // Each kind of fire has its own slider (Torch, Brazier, Campfire, Carried Torch Light).
+            const float fireShare = L.fireKind == 2 ? l.brazierLight : L.fireKind == 3 ? l.campfireLight
+                                  : L.fireKind == 4 ? l.carriedLight : l.torchLight;
+            const float share = L.fire ? fireShare : l.lanternLight;
+            k  = gain * l.density * v * share;
+            ks = sgain * (v < 1.0f ? v : 1.0f) * share;
+            glows[i]  = (k > 0.0f || l.debug) && !L.fill;
+            shines[i] = ks > 0.0f && l.surface > 0.0f;
+        }
         pos[i * 4 + 0] = L.pos[0]; pos[i * 4 + 1] = L.pos[1]; pos[i * 4 + 2] = L.pos[2];
         pos[i * 4 + 3] = 1.0f / (L.reach * L.reach);
         for (int c = 0; c < 3; ++c)
@@ -613,9 +675,12 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
         bool split[kTilesX * kTilesY];
     };
     static Layer glowL, surfL;
+    // The glow is added, so a tile whose lights do not fit in one draw takes them in two more (from no0bi1 183b1ba).
+    static Layer glowP2, glowP3;
+    Layer* const glowPages[3] = { &glowL, &glowP2, &glowP3 };
     static int  spans[kLampsMax][4];
     static bool spanned[kLampsMax];
-    for (Layer* L : { &glowL, &surfL })
+    for (Layer* L : { &glowL, &surfL, &glowP2, &glowP3 })
     {
         for (int t = 0; t < kTilesX * kTilesY; ++t)
             L->tiles[t].count = L->want[t] = 0;
@@ -633,8 +698,11 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
         for (int ty = spans[i][2] / 2; ty <= spans[i][3] / 2; ++ty)
             for (int tx = spans[i][0] / 2; tx <= spans[i][1] / 2; ++tx)
             {
-                if (glows[i])  ++glowL.want[ty * kTilesX + tx];
-                if (shines[i]) ++surfL.want[ty * kTilesX + tx];
+                const int t = ty * kTilesX + tx;
+                if (glows[i])
+                    ++glowL.want[t];
+                if (shines[i])
+                    ++surfL.want[t];
             }
     }
     int splitCount = 0;
@@ -644,44 +712,137 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
             L->split[t] = L->want[t] > perTile;
             splitCount += L->split[t] ? 1 : 0;
         }
-    // A light goes into every tile it reaches or into none (2026-10-17, the owner: boxes of light round the same
-    // candles). Left out of a full tile and drawn in the one beside it, its light ended in a straight line on the
-    // tile's edge. The lights come nearest first, so where even a quarter is full the farthest go out whole. The
-    // count is of lights left out. In a split tile a light takes the quarters its reach shows in.
+    for (Layer* P : { &glowP2, &glowP3 })
+        for (int t = 0; t < kTilesX * kTilesY; ++t)
+            P->split[t] = glowL.split[t];
+    // Lights that lose their tile slot fade out instead of popping (from no0bi1 db4e2f4 + 8b3625d).
+    constexpr int   kFadeSlots = 4;      // places in a tile kept for lights fading out
+    constexpr float kLampFade  = 0.35f;  // seconds to fade out or back in
+    const double fadeNow = Now();
+    const bool   fadeFresh = g_fadeTime <= 0.0 || fadeNow - g_fadeTime > 1.0 || fadeNow < g_fadeTime;
+    const float  fadeStep = fadeFresh ? 1.0f : static_cast<float>((std::min)(fadeNow - g_fadeTime, 0.25)) / kLampFade;
+    g_fadeTime = fadeNow;
+    if (fadeFresh)
+        g_faded.clear();
+    for (Faded& f : g_faded)
+        f.seen = false;
+    static int fadeIdx[kLampsMax];
+    for (int i = 0; i < found; ++i)
+    {
+        fadeIdx[i] = -1;
+        const float a[3] = { lights[i].pos[0] + cam[0], lights[i].pos[1] + cam[1], lights[i].pos[2] + cam[2] };
+        float bestD = 1.0f;
+        for (size_t k = 0; k < g_faded.size(); ++k)
+        {
+            if (g_faded[k].seen)
+                continue;
+            const float dx = g_faded[k].abs[0] - a[0], dy = g_faded[k].abs[1] - a[1], dz = g_faded[k].abs[2] - a[2];
+            const float d = sqrtf(dx * dx + dy * dy + dz * dz);
+            if (d < bestD) { bestD = d; fadeIdx[i] = static_cast<int>(k); }
+        }
+        if (fadeIdx[i] < 0)
+        {
+            Faded f = { { a[0], a[1], a[2] }, -1.0f, -1.0f, false, false, false };
+            g_faded.push_back(f);
+            fadeIdx[i] = static_cast<int>(g_faded.size()) - 1;
+        }
+        g_faded[fadeIdx[i]].seen = true;
+        for (int c = 0; c < 3; ++c)
+            g_faded[fadeIdx[i]].abs[c] = a[c];
+    }
+    static bool placedG[kLampsMax], placedS[kLampsMax];
+    auto eachIn = [&](const int* sp, Layer& L, auto&& fn) {
+        for (int ty = sp[2] / 2; ty <= sp[3] / 2; ++ty)
+            for (int tx = sp[0] / 2; tx <= sp[1] / 2; ++tx)
+            {
+                const int t = ty * kTilesX + tx;
+                if (!L.split[t])
+                {
+                    if (!fn(L.tiles[t]))
+                        return false;
+                    continue;
+                }
+                for (int fy = (std::max)(sp[2], ty * 2); fy <= (std::min)(sp[3], ty * 2 + 1); ++fy)
+                    for (int fx = (std::max)(sp[0], tx * 2); fx <= (std::min)(sp[1], tx * 2 + 1); ++fx)
+                        if (!fn(L.fine[fy * kFineX + fx]))
+                            return false;
+            }
+        return true;
+    };
+    auto placeIn = [&](int i, Layer& L, int limit) {
+        const int* sp = spans[i];
+        if (!eachIn(sp, L, [&](TileList& tl) { return tl.count < limit; }))
+            return false;
+        eachIn(sp, L, [&](TileList& tl) { tl.index[tl.count++] = i; return true; });
+        return true;
+    };
+    auto placeGlow = [&](int i, int limit) {
+        for (Layer* P : glowPages)
+            if (placeIn(i, *P, limit))
+                return true;
+        return false;
+    };
+    const int admitCap = perTile > 2 * kFadeSlots ? perTile - kFadeSlots : perTile;
+    static int admitOrder[kLampsMax];
+    for (int i = 0; i < found; ++i)
+        admitOrder[i] = i;
+    auto admitKey = [&](int i) {
+        const Faded& f = g_faded[fadeIdx[i]];
+        return lights[i].dist * ((glows[i] && f.admG) || (shines[i] && f.admS) ? 0.67f : 1.0f);
+    };
+    std::stable_sort(admitOrder, admitOrder + found, [&](int a, int b) {
+        return lights[a].spell != lights[b].spell ? !lights[a].spell : admitKey(a) < admitKey(b);
+    });
+    for (int i = 0; i < found; ++i)
+        placedG[i] = placedS[i] = false;
+    for (int n = 0; n < found; ++n)
+    {
+        const int i = admitOrder[n];
+        if (!spanned[i])
+            continue;
+        placedG[i] = glows[i]  && placeGlow(i, admitCap);
+        placedS[i] = shines[i] && placeIn(i, surfL, admitCap);
+    }
+    for (int i = 0; i < found; ++i)
+    {
+        g_faded[fadeIdx[i]].admG = placedG[i];
+        g_faded[fadeIdx[i]].admS = placedS[i];
+    }
+    for (int i = 0; i < found; ++i)
+    {
+        Faded& f = g_faded[fadeIdx[i]];
+        if (f.wg < 0.0f) f.wg = placedG[i] ? 1.0f : 0.0f;
+        else f.wg = placedG[i] ? (std::min)(1.0f, f.wg + fadeStep) : (std::max)(0.0f, f.wg - fadeStep);
+        if (f.ws < 0.0f) f.ws = placedS[i] ? 1.0f : 0.0f;
+        else f.ws = placedS[i] ? (std::min)(1.0f, f.ws + fadeStep) : (std::max)(0.0f, f.ws - fadeStep);
+    }
     for (int i = 0; i < found; ++i)
     {
         if (!spanned[i])
             continue;
-        const int* sp = spans[i];
-        auto each = [&](Layer& L, auto&& fn) {
-            for (int ty = sp[2] / 2; ty <= sp[3] / 2; ++ty)
-                for (int tx = sp[0] / 2; tx <= sp[1] / 2; ++tx)
-                {
-                    const int t = ty * kTilesX + tx;
-                    if (!L.split[t])
-                    {
-                        if (!fn(L.tiles[t]))
-                            return false;
-                        continue;
-                    }
-                    for (int fy = (std::max)(sp[2], ty * 2); fy <= (std::min)(sp[3], ty * 2 + 1); ++fy)
-                        for (int fx = (std::max)(sp[0], tx * 2); fx <= (std::min)(sp[1], tx * 2 + 1); ++fx)
-                            if (!fn(L.fine[fy * kFineX + fx]))
-                                return false;
-                }
-            return true;
-        };
-        auto place = [&](Layer& L) {
-            if (!each(L, [&](TileList& tl) { return tl.count < perTile; }))
-                return false;
-            each(L, [&](TileList& tl) { tl.index[tl.count++] = i; return true; });
-            return true;
-        };
-        if (glows[i] && !place(glowL))
-            ++overflow;
-        if (shines[i] && !place(surfL))
-            ++overflow;
+        Faded& f = g_faded[fadeIdx[i]];
+        if (glows[i] && !placedG[i])
+        {
+            if (f.wg > 0.0f && placeGlow(i, perTile)) placedG[i] = true;
+            else { f.wg = 0.0f; ++overflow; }
+        }
+        if (shines[i] && !placedS[i])
+        {
+            if (f.ws > 0.0f && placeIn(i, surfL, perTile)) placedS[i] = true;
+            else { f.ws = 0.0f; ++overflow; }
+        }
     }
+    for (int i = 0; i < found; ++i)
+    {
+        const Faded& f = g_faded[fadeIdx[i]];
+        const float sg = f.wg * f.wg * (3.0f - 2.0f * f.wg), ss = f.ws * f.ws * (3.0f - 2.0f * f.ws);
+        for (int c = 0; c < 3; ++c)
+        {
+            col[i * 4 + c]  *= sg;
+            scol[i * 4 + c] *= ss;
+        }
+    }
+    g_faded.erase(std::remove_if(g_faded.begin(), g_faded.end(), [](const Faded& f) { return !f.seen; }), g_faded.end());
     int fullest = 0;
     for (const Layer* L : { &glowL, &surfL })
     {
@@ -694,9 +855,15 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
     if (logThis)
     {
         MapObjectsLog(player, 20.0f);
+        if (SpellLightActive())
+            SpellsProbe();
         if (dark)
+        {
             Log("lampglow: night darkness: the world x (%.2f %.2f %.2f), the sky x (%.2f %.2f %.2f)", darkWorld[0],
                 darkWorld[1], darkWorld[2], darkSky[0], darkSky[1], darkSky[2]);
+            Log("lampglow: night darkness: room exempt %.2f, box half (%.1f %.1f %.1f)", darkRoom[3], darkRoom[4],
+                darkRoom[5], darkRoom[6]);
+        }
         Log("lampglow: %u lights held, %u in the files, %d gathered in view: %d glow, %d light surfaces; the "
             "fullest tile has %d (up to %d), %d split in four, %d left out for full tiles; gain %.2f, on surfaces %.2f (by day "
             "x %.2f), density %.3f, fog %s%.0f..%.0f; our fog %.4f a yard, lampMist %.2f", LampsTracked(),
@@ -705,7 +872,7 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
         for (int i = 0; i < found && i < 40; ++i)
             Log("lampglow:   %s %s %6.1f yd  camera-relative (%.1f %.1f %.1f)  colour (%.2f %.2f %.2f)  reach %.1f  "
                 "fog %.2f, mist x%.2f", lights[i].kind ? "sprite" : "light ",
-                lights[i].fill ? "floor" : lights[i].fire ? "fire" : "lamp", lights[i].dist, lights[i].pos[0],
+                lights[i].spell ? "spell" : lights[i].fill ? "floor" : lights[i].fire ? "fire" : "lamp", lights[i].dist, lights[i].pos[0],
                 lights[i].pos[1], lights[i].pos[2], lights[i].colour[0], lights[i].colour[1], lights[i].colour[2],
                 lights[i].reach, vis[i], mist[i]);
     }
@@ -758,6 +925,10 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
     d->SetRenderState(dev, D3DRS_STENCILENABLE,     FALSE);
     d->SetRenderState(dev, D3DRS_SCISSORTESTENABLE, FALSE);
     d->SetRenderState(dev, D3DRS_SRGBWRITEENABLE,   FALSE);
+    d->SetRenderState(dev, D3DRS_CLIPPLANEENABLE,   0);
+    d->SetRenderState(dev, D3DRS_FILLMODE,          D3DFILL_SOLID);
+    d->SetRenderState(dev, D3DRS_MULTISAMPLEMASK,   0xFFFFFFFF);
+    d->SetRenderState(dev, D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
     d->SetRenderState(dev, D3DRS_COLORWRITEENABLE,  D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN |
                                                     D3DCOLORWRITEENABLE_BLUE);
     d->SetRenderState(dev, D3DRS_BLENDOP,           D3DBLENDOP_ADD);
@@ -845,6 +1016,8 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
     auto drawGlow = [&]() {
         d->SetPixelShaderConstantF(dev, 4, pc + 16, 2);
         drawLayer(glowL, l.debug != 0, g_ps, col);
+        drawLayer(glowP2, false, g_ps, col);   // lights that did not fit the first draw, added on
+        drawLayer(glowP3, false, g_ps, col);
     };
 
     // The surfaces first, as scene x (darkness + light); then the glow in the air, added. debug 1 shows the
@@ -855,6 +1028,7 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
         const float dk[8] = { pc[16], pc[17], darkWorld[0], darkWorld[1], darkWorld[2], darkSky[0], darkSky[1],
                               darkSky[2] };
         d->SetPixelShaderConstantF(dev, 4, dk, 2);
+        d->SetPixelShaderConstantF(dev, 76, darkRoom, 3);
         const float texel[4] = { 1.0f / td.Width, 1.0f / td.Height, 0.0f, 0.0f };
         d->SetPixelShaderConstantF(dev, 6, texel, 1);
         d->SetRenderState(dev, D3DRS_ALPHABLENDENABLE, l.debug ? FALSE : TRUE);
@@ -973,8 +1147,12 @@ void LampGlowReset()
     g_dayLast = 0.0;
     g_darkInside = 0.0f;
     g_darkLast = 0.0;
+    memset(g_darkRoom, 0, sizeof(g_darkRoom));
     g_weatherDark = 0.0f;
     g_weatherLast = 0.0;
+    g_faded.clear();
+    g_fadeTime = 0.0;
+    SpellsReset();
 }
 
 void LampGlowProbe()

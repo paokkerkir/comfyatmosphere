@@ -65,6 +65,8 @@ struct MapLight
     float colour[3];
     char  what[12];
     bool  fill;   // lights surfaces and draws no glow (WmoLight::fill)
+    uint8_t step;       // the step that placed it (LightStep in mapwmo.h), for the probe
+    char    model[32];  // the model's file, for the probe
 };
 // The lights within radius yards of `at`, up to max; and how many are held.
 int MapLightsNear(const float at[3], float radius, MapLight* out, int max);
@@ -73,8 +75,9 @@ unsigned MapLightCount();
 void MapObjectsLog(const float at[3], float radius);
 // Whether a point stands in one of the indoor groups (rooms, cellars) of a building from the files: the group of
 // the floor under it decides. why, if given, gets the step that decided, for the stats panel: the building's
-// file, the room, the ceiling's height.
-bool MapIndoors(const float p[3], char* why = nullptr, size_t whySize = 0);
+// file, the room, the ceiling's height. room, if given and true, gets the room's box (10 floats):
+// middle in world (3), half sizes (3, padded), and 2x2 turn taking world offset to room local x/y.
+bool MapIndoors(const float p[3], char* why = nullptr, size_t whySize = 0, float* room = nullptr);
 // The highest floor of a building from the files at (x, y) that is not above `below`: for the fog's ground
 // under the terrain (Ironforge, the Undercity, a mine). False where no building has one.
 bool MapFloorHeight(float x, float y, float below, float& z);
