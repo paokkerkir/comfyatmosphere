@@ -130,4 +130,4 @@ If you keep Vulkan headers elsewhere, pass their include directory instead. The 
 [Original project](https://github.com/aloofbit/comfyatmosphere), [Upstream project](https://github.com/Ildourol/comfyatmosphere), [WoW-Clouds](https://github.com/Newmansk/WoW-Clouds) · [GPL-3.0 licence](LICENSE)
 
 
-Zone water, wave and cloud values, and the shared wind: [friends-graphics](https://github.com/kasperfriend/friends-graphics) by kasperfriend, reused with the author's permission.
+Zone water, wave and cloud values, and the shared wind: [friends-graphics](https://github.com/kasperfriend/friends-graphics) by kasperfriend.
