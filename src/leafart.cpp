@@ -226,6 +226,42 @@ bool LeafPaint(const LeafImage& in, float fill, int ref, bool needles, LeafImage
                 own[o] = 1;
             }
     }
+    // As bright and as strong in its contrast as the client's: doubling it smoothed its paint, and the leaves in the
+    // gaps are darker.
+    {
+        double m[3] = {}, v[3] = {}, m0[3] = {}, v0[3] = {};
+        size_t c = 0, c0 = 0;
+        const auto sum = [ref](const std::vector<uint8_t>& px, double* mean, double* var, size_t& count) {
+            for (size_t o = 0; o + 3 < px.size(); o += 4)
+                if (px[o + 3] >= ref)
+                {
+                    ++count;
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        mean[k] += px[o + k];
+                        var[k] += static_cast<double>(px[o + k]) * px[o + k];
+                    }
+                }
+            for (int k = 0; k < 3; ++k)
+            {
+                mean[k] /= (std::max)(count, static_cast<size_t>(1));
+                var[k] = sqrt((std::max)(var[k] / (std::max)(count, static_cast<size_t>(1)) - mean[k] * mean[k], 1.0));
+            }
+        };
+        sum(in.px, m0, v0, c0);
+        sum(out.px, m, v, c);
+        // One contrast for the three channels: each its own would change the hues.
+        const double gain = (std::min)((std::max)((v0[0] + v0[1] + v0[2]) / (v[0] + v[1] + v[2]), 1.0), 1.45);
+        for (size_t o = 0; o < out.px.size(); o += 4)
+            for (int k = 0; k < 3; ++k)
+                out.px[o + k] = static_cast<uint8_t>((std::min)((std::max)((out.px[o + k] - m[k]) * gain + m0[k], 0.0), 255.0) + 0.5);
+        for (size_t o = 0; o < n; ++o)
+            for (float* p : { &fb[o], &fg[o], &fr[o] })
+            {
+                const int k = p == &fb[o] ? 0 : p == &fg[o] ? 1 : 2;
+                *p = static_cast<float>((std::min)((std::max)((*p / (std::max)(fw[o], 1e-3f) - m[k]) * gain + m0[k], 0.0), 255.0)) * fw[o];
+            }
+    }
     // The colour under the cut: the leaves' own, so the filtering finds no dark or white rim there.
     for (size_t o = 0; o < n; ++o)
         if (out.px[o * 4 + 3] < 24 && fw[o] > 1e-3f)

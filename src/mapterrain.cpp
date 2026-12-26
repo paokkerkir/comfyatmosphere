@@ -1390,7 +1390,7 @@ namespace
         return true;
     }
 
-    // By the model's file name: 1 a tree, 2 a bush or a plant, 0 neither.
+    // By the model's file name: 1 a tree, 2 a bush or a plant, 3 a palm, 4 a fern, 0 none.
     int FoliageKind(const std::string& name)
     {
         std::string n = name.substr(name.find_last_of('\\') + 1);
@@ -1405,9 +1405,13 @@ namespace
         if (has({ "STUMP", "LOG", "HUT", "ROOT", "VINE", "LILY", "HOUSE", "SPINE", "PLANTER", "PLANTATION", "FALLEN",
                   "STREET", "POTTED", "BURNT", "XMAS" }))
             return 0;
-        if (has({ "TREE", "PALM", "PINE", "CANOPY", "WILLOW" }))
+        if (has({ "PALM" }))
+            return 3;
+        if (has({ "FERN" }))
+            return 4;
+        if (has({ "TREE", "PINE", "CANOPY", "WILLOW" }))
             return 1;
-        return has({ "BUSH", "SHRUB", "FERN", "PLANT", "CATTAIL", "REED", "CORNSTALK" }) ? 2 : 0;
+        return has({ "BUSH", "SHRUB", "PLANT", "CATTAIL", "REED", "CORNSTALK" }) ? 2 : 0;
     }
 
     void RebuildFoliage()

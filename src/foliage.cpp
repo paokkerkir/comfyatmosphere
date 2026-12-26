@@ -131,20 +131,21 @@ namespace
 
     struct Key
     {
-        const void* vb; INT base; UINT start, prims;
-        bool operator==(const Key& o) const { return vb == o.vb && base == o.base && start == o.start && prims == o.prims; }
+        const void* vb; const void* tex; INT base; UINT start, prims;
+        bool operator==(const Key& o) const { return vb == o.vb && tex == o.tex && base == o.base && start == o.start && prims == o.prims; }
     };
     struct KeyHash
     {
         size_t operator()(const Key& k) const
         {
             size_t h = reinterpret_cast<size_t>(k.vb) >> 4;
+            h = h * 31 + (reinterpret_cast<size_t>(k.tex) >> 4);
             h = h * 31 + static_cast<size_t>(k.base);
             h = h * 31 + k.start;
             return h * 31 + k.prims;
         }
     };
-    struct Kind { int kind; double until; };   // 0 not foliage, 1 a tree, 2 a bush
+    struct Kind { int kind; double until; };   // 0 not foliage, else as MapFoliageAt
     std::unordered_map<Key, Kind, KeyHash> g_kinds;
 
     float    g_c2[16] = {};       // the client's c2 to c5
@@ -168,7 +169,7 @@ namespace
 
     void SetConstants(IDirect3DDevice9* dev, int kind, bool leaves, FoliageSetConst set)
     {
-        const int want = kind | (leaves ? 4 : 0) | (g_projOnly ? 8 : 0);
+        const int want = kind | (leaves ? 16 : 0) | (g_projOnly ? 32 : 0);
         if (want == g_set)
             return;
         g_set = want;
@@ -182,7 +183,7 @@ namespace
                 o[i] = x * view.m[0][i] + y * view.m[1][i] + z * view.m[2][i];
         };
         // A bush is a low tree: its own measure of height, and it gives more for it.
-        const bool  bush = kind == 2;
+        const bool  bush = kind == 2 || kind == 4;
         const float force = (std::min)(g_force, 2.2f) * g_cfg.foliage.sway;
         const float amp = (bush ? 0.11f : 0.17f) * force;
         float c[kRegs * 4] = {};
@@ -476,7 +477,11 @@ bool FoliageBegin(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, INT base, U
     if (FAILED(dev->lpVtbl->GetStreamSource(dev, 0, &vb, &off, &stride)) || !vb)
         return false;
     vb->lpVtbl->Release(vb);
-    const Key key = { vb, base, start, prims };
+    // Its texture too: a buffer the client fills anew holds another model a moment later.
+    IDirect3DBaseTexture9* tex = nullptr;
+    if (SUCCEEDED(dev->lpVtbl->GetTexture(dev, 0, &tex)) && tex)
+        tex->lpVtbl->Release(tex);   // the device holds it
+    const Key key = { vb, tex, base, start, prims };
     auto it = g_kinds.find(key);
     if (it == g_kinds.end() || g_last > it->second.until)
     {
@@ -495,20 +500,13 @@ bool FoliageBegin(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, INT base, U
     DWORD test = 0;
     dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHATESTENABLE, &test);
     g_oldTex = nullptr;
-    if (test && s.leaves)
-    {
-        IDirect3DBaseTexture9* t = nullptr;
-        if (SUCCEEDED(dev->lpVtbl->GetTexture(dev, 0, &t)) && t)
+    if (test && s.leaves && tex && kind < 3)   // a palm's and a fern's fronds are long: they stay as they are
+        if (IDirect3DTexture9* ours = Painted(tex))
         {
-            if (IDirect3DTexture9* ours = Painted(t))
-            {
-                g_oldTex = t;   // its reference is given back by End
-                dev->lpVtbl->SetTexture(dev, 0, reinterpret_cast<IDirect3DBaseTexture9*>(ours));
-            }
-            else
-                t->lpVtbl->Release(t);
+            tex->lpVtbl->AddRef(tex);   // until End
+            g_oldTex = tex;
+            dev->lpVtbl->SetTexture(dev, 0, reinterpret_cast<IDirect3DBaseTexture9*>(ours));
         }
-    }
     g_vsIn = false;
     if (s.enabled && s.sway > 0.0f)
         if (IDirect3DVertexShader9* ours = Swaying(dev, vs))
