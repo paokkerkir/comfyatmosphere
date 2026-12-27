@@ -92,6 +92,24 @@ namespace
         return g_dir + L"\\" + file;
     }
 
+    // What a cache file starts with (2026-12-27): one cut short or damaged was handed to the driver as it was, at every
+    // start, and its effect stayed off. It is made again now. A file of before has no header, and is too.
+    struct DiskHeader
+    {
+        char     magic[4];
+        uint32_t size, sum;
+        uint32_t keyLo, keyHi;
+    };
+
+    DiskHeader HeaderFor(uint64_t key, const std::vector<unsigned char>& code)
+    {
+        uint32_t h = 2166136261u;
+        for (unsigned char b : code)
+            h = (h ^ b) * 16777619u;
+        return { { 'C', 'A', 'S', '1' }, static_cast<uint32_t>(code.size()), h, static_cast<uint32_t>(key),
+                 static_cast<uint32_t>(key >> 32) };
+    }
+
     bool ReadDisk(uint64_t key, std::vector<unsigned char>& out)
     {
         if (!g_dirReady.load())
@@ -102,13 +120,21 @@ namespace
         fseek(f, 0, SEEK_END);
         const long n = ftell(f);
         fseek(f, 0, SEEK_SET);
-        bool ok = n > 0 && n < (1 << 24);
+        DiskHeader head = {};
+        bool ok = n > static_cast<long>(sizeof(head)) && n < (1 << 24) && fread(&head, sizeof(head), 1, f) == 1;
         if (ok)
         {
-            out.resize(static_cast<size_t>(n));
+            out.resize(static_cast<size_t>(n) - sizeof(head));
             ok = fread(out.data(), 1, out.size(), f) == out.size();
         }
         fclose(f);
+        if (ok)
+        {
+            const DiskHeader want = HeaderFor(key, out);
+            ok = memcmp(&head, &want, sizeof(head)) == 0;
+        }
+        if (!ok)
+            out.clear();   // written over once it is compiled
         return ok;
     }
 
@@ -117,20 +143,23 @@ namespace
         if (!g_dirReady.load() || code.empty())
             return;
         CreateDirectoryW(g_dir.c_str(), nullptr);
-        const std::wstring path = PathFor(key), tmp = path + L".tmp";
+        // Its own name for each writer: two games of one folder may write the same shader.
+        const std::wstring path = PathFor(key), tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"." +
+                                                       std::to_wstring(GetCurrentThreadId()) + L".tmp";
         FILE* f = nullptr;
         if (_wfopen_s(&f, tmp.c_str(), L"wb") != 0 || !f)
             return;
-        const bool ok = fwrite(code.data(), 1, code.size(), f) == code.size();
-        fclose(f);
+        const DiskHeader head = HeaderFor(key, code);
+        bool ok = fwrite(&head, sizeof(head), 1, f) == 1 && fwrite(code.data(), 1, code.size(), f) == code.size();
+        ok = fclose(f) == 0 && ok;
         if (!ok || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
             DeleteFileW(tmp.c_str());
     }
 
     OgBlob* MakeBlob(const void* data, size_t n)
     {
-        static auto create = reinterpret_cast<PFN_D3DCreateBlob>(
-            GetProcAddress(GetModuleHandleA("d3dcompiler_47.dll"), "D3DCreateBlob"));
+        const HMODULE compiler = GetModuleHandleA("d3dcompiler_47.dll");
+        const auto create = compiler ? reinterpret_cast<PFN_D3DCreateBlob>(GetProcAddress(compiler, "D3DCreateBlob")) : nullptr;
         OgBlob* b = nullptr;
         if (!create || FAILED(create(n, &b)) || !b)
             return nullptr;

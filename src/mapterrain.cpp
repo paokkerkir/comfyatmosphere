@@ -65,6 +65,7 @@
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -78,6 +79,13 @@
 
 namespace
 {
+    inline bool RangeOk(size_t total, size_t off, uint64_t len)
+    {
+        const uint64_t t = static_cast<uint64_t>(total);
+        const uint64_t o = static_cast<uint64_t>(off);
+        return o <= t && len <= t - o;
+    }
+
     constexpr float kTile  = 1600.0f / 3.0f;     // 533.33 yards
     constexpr float kChunk = kTile / 16.0f;
     constexpr float kUnit  = kChunk / 8.0f;
@@ -280,7 +288,7 @@ namespace
         for (size_t o = 0; o + 8 <= d.size();)
         {
             const uint32_t tag = U32(d, o), size = U32(d, o + 4);
-            if (o + 8 + static_cast<size_t>(size) > d.size())
+            if (!RangeOk(d.size(), o + 8, size))
                 break;
             if (tag == 0x4D504844 && size >= 4) flags = U32(d, o + 8);    // "MPHD"
             if (tag == 0x4D574D4F) { mwmo = o + 8; mwmoSize = size; }   // "MWMO"
@@ -355,7 +363,7 @@ namespace
         for (size_t o = 0; o + 8 <= d.size();)
         {
             const uint32_t tag = U32(d, o), size = U32(d, o + 4);
-            if (o + 8 + static_cast<size_t>(size) > d.size())
+            if (!RangeOk(d.size(), o + 8, size))
                 break;
             if (tag == 0x4D4D4458) { mmdx = o + 8; mmdxSize = size; }   // "MMDX"
             if (tag == 0x4D4D4944) { mmid = o + 8; mmidSize = size; }   // "MMID"
@@ -738,8 +746,9 @@ namespace
         for (size_t o = 0; o + 8 <= d.size();)
         {
             const uint32_t tag = U32(d, o), size = U32(d, o + 4);
-            if (o + 8 + static_cast<size_t>(size) > d.size())
+            if (!RangeOk(d.size(), o + 8, size))
                 break;
+            const size_t chunkEnd = o + 8 + static_cast<size_t>(size);
             if (tag == 0x4D574D4F) { mwmo = o + 8; mwmoSize = size; }   // "MWMO"
             if (tag == 0x4D574944) { mwid = o + 8; mwidSize = size; }   // "MWID"
             if (tag == 0x4D4F4446) { modf = o + 8; modfSize = size; }   // "MODF"
@@ -753,10 +762,12 @@ namespace
                 memcpy(pos, &d[h + 0x68], 12);
                 // A river or the sea: the wet cells, at the top of the liquid's height range.
                 const uint32_t flags = U32(d, h), ofsL = U32(d, h + 0x60);
-                const size_t lq = o + ofsL;
-                if ((flags & 0x0C) && ofsL && lq + 8 + 8 + 648 + 64 <= o + 8 + size && U32(d, lq) == 0x4D434C51 &&
+                if ((flags & 0x0C) && ofsL &&
+                    RangeOk(chunkEnd, o, static_cast<uint64_t>(ofsL) + 8 + 8 + 648 + 64) &&
+                    U32(d, o + ofsL) == 0x4D434C51 &&
                     std::isfinite(pos[0]) && std::isfinite(pos[1]))   // "MCLQ"
                 {
+                    const size_t lq = o + ofsL;
                     float range[2];
                     memcpy(range, &d[lq + 8], 8);
                     if (std::isfinite(range[1]) && fabsf(range[1]) < 10000.0f)
@@ -796,9 +807,10 @@ namespace
                             }
                     }
                 }
-                const size_t hm = o + ofsH;
-                if (ofsH && hm + 8 + 145 * 4 <= o + 8 + size && U32(d, hm) == 0x4D435654)   // "MCVT"
+                if (ofsH && RangeOk(chunkEnd, o, static_cast<uint64_t>(ofsH) + 8 + 145 * 4) &&
+                    U32(d, o + ofsH) == 0x4D435654)   // "MCVT"
                 {
+                    const size_t hm = o + ofsH;
                     float height[145];
                     memcpy(height, &d[hm + 8], sizeof(height));
                     bool ok = std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(pos[2]);
@@ -933,7 +945,7 @@ namespace
         if (MpqRead(name.c_str(), f) && f.size() >= 0x54 && U32(f, 0) == 0x3032444D)   // "MD20"
         {
             const uint32_t nViews = U32(f, 0x4C), ofs = U32(f, 0x50);
-            for (uint32_t v = 0; v < nViews && v < 8 && ofs + (v + 1) * 44 <= f.size(); ++v)
+            for (uint32_t v = 0; v < nViews && v < 8 && RangeOk(f.size(), ofs, static_cast<uint64_t>(v + 1) * 44); ++v)
                 views.push_back(U32(f, ofs + v * 44));
             auto a = std::make_shared<M2Anim>();
             if (M2AnimRead(f, *a) && a->moves)
@@ -1028,7 +1040,8 @@ namespace
                         U32(dbc, 0) == 0x43424457)   // "WDBC"
                     {
                         const uint32_t rows = U32(dbc, 4), size = U32(dbc, 12);
-                        if (size >= 8 && 20 + static_cast<size_t>(rows) * size <= dbc.size())
+                        const uint64_t tableBytes = static_cast<uint64_t>(rows) * size;
+                        if (size >= 8 && RangeOk(dbc.size(), 20, tableBytes))
                             for (uint32_t r = 0; r < rows; ++r)
                                 displayModel[U32(dbc, 20 + static_cast<size_t>(r) * size)] =
                                     U32(dbc, 20 + static_cast<size_t>(r) * size + 4);
@@ -1038,8 +1051,10 @@ namespace
                         U32(dbc, 0) == 0x43424457)
                     {
                         const uint32_t rows = U32(dbc, 4), size = U32(dbc, 12), strSize = U32(dbc, 16);
-                        const size_t strs = 20 + static_cast<size_t>(rows) * size;
-                        if (size >= 12 && strs + strSize <= dbc.size())
+                        const uint64_t tableBytes = static_cast<uint64_t>(rows) * size;
+                        if (size >= 12 && RangeOk(dbc.size(), 20, tableBytes + strSize))
+                        {
+                            const size_t strs = 20 + static_cast<size_t>(tableBytes);
                             for (uint32_t r = 0; r < rows; ++r)
                             {
                                 const uint32_t off = U32(dbc, 20 + static_cast<size_t>(r) * size + 8);
@@ -1048,6 +1063,7 @@ namespace
                                     name += static_cast<char>(dbc[k]);
                                 modelName[U32(dbc, 20 + static_cast<size_t>(r) * size)] = name;
                             }
+                        }
                     }
                     Log("map terrain: CreatureDisplayInfo.dbc: %u displays; CreatureModelData.dbc: %u models",
                         static_cast<unsigned>(displayModel.size()), static_cast<unsigned>(modelName.size()));
@@ -1075,7 +1091,7 @@ namespace
                         if (MpqRead(name.c_str(), f) && f.size() >= 0x54 && U32(f, 0) == 0x3032444D)   // "MD20"
                         {
                             const uint32_t nViews = U32(f, 0x4C), ofs = U32(f, 0x50);
-                            for (uint32_t v = 0; v < nViews && v < 8 && ofs + (v + 1) * 44 <= f.size(); ++v)
+                            for (uint32_t v = 0; v < nViews && v < 8 && RangeOk(f.size(), ofs, static_cast<uint64_t>(v + 1) * 44); ++v)
                                 c.views.push_back(U32(f, ofs + v * 44));
                         }
                         g_creatureFileViews[name] = c.views;
@@ -1100,8 +1116,10 @@ namespace
                         U32(dbc, 0) == 0x43424457)   // "WDBC"
                     {
                         const uint32_t rows = U32(dbc, 4), size = U32(dbc, 12), strSize = U32(dbc, 16);
-                        const size_t strs = 20 + static_cast<size_t>(rows) * size;
-                        if (size >= 8 && strs + strSize <= dbc.size())
+                        const uint64_t tableBytes = static_cast<uint64_t>(rows) * size;
+                        if (size >= 8 && RangeOk(dbc.size(), 20, tableBytes + strSize))
+                        {
+                            const size_t strs = 20 + static_cast<size_t>(tableBytes);
                             for (uint32_t r = 0; r < rows; ++r)
                             {
                                 const uint32_t off = U32(dbc, 20 + static_cast<size_t>(r) * size + 4);
@@ -1110,6 +1128,7 @@ namespace
                                     name += static_cast<char>(dbc[k] >= 'a' && dbc[k] <= 'z' ? dbc[k] - 32 : dbc[k]);
                                 displays[U32(dbc, 20 + static_cast<size_t>(r) * size)] = name;
                             }
+                        }
                     }
                     Log("map terrain: GameObjectDisplayInfo.dbc: %u display rows", static_cast<unsigned>(displays.size()));
                 }
@@ -1227,6 +1246,7 @@ namespace
     // The game objects' lights (RebuildObjectLights): each display id's, and those in the world.
     std::unordered_map<unsigned, ObjectLight> g_objectLights;   // by display id
     std::vector<MapLight>                  g_objLights;
+    unsigned                               g_objLightsGen = 0;   // bumped whenever they are made again
     struct FoliageSpot { float p[3]; int kind; };
     std::unordered_map<long long, std::vector<FoliageSpot>> g_foliageGrid;   // every doodad, the animated too (MapFoliageAt)
     std::unordered_map<long long, std::vector<float>> g_doodadGrid;   // doodads drawn from the files, 4-yard cells
@@ -1315,6 +1335,7 @@ namespace
         for (auto it = g_modelViews.begin(); it != g_modelViews.end();)
             it = it->second.done ? std::next(it) : g_modelViews.erase(it);
         g_objLights.clear();
+        ++g_objLightsGen;
         std::lock_guard<std::mutex> lock(g_mx);
         g_jobs.clear();
         ++g_gen;
@@ -1543,7 +1564,12 @@ namespace
     }
 
     // The lights of the buildings held, in the world: rebuilt with the cover.
-    std::vector<MapLight> g_fileLights;
+    struct FileLight
+    {
+        MapLight light;
+        bool     isBuilding;
+    };
+    std::vector<FileLight> g_fileLights;
 
     // The game objects' lights (2026-10-01): each display id's light, once the loader has read it, and the
     // lights of the game objects in the world, rebuilt four times a second.
@@ -1555,6 +1581,7 @@ namespace
         static ClientObject objs[2048];
         const int n = ClientGameObjects(objs, 2048);
         g_objLights.clear();
+        ++g_objLightsGen;
         g_objSeen = static_cast<unsigned>(n);
         g_objLit = 0;
         std::vector<int> ask;
@@ -1623,11 +1650,12 @@ namespace
                 w.fill = L.fill;
                 w.step = L.step;
                 memcpy(w.model, L.model, sizeof(w.model));
-                g_fileLights.push_back(w);
+                g_fileLights.push_back({ w, strcmp(w.what, "BUILDING") == 0 });
             }
         }
         for (const auto& kv : g_tiles)
-            g_fileLights.insert(g_fileLights.end(), kv.second.mesh.dLights.begin(), kv.second.mesh.dLights.end());
+            for (const MapLight& L : kv.second.mesh.dLights)
+                g_fileLights.push_back({ L, strcmp(L.what, "BUILDING") == 0 });
     }
 
     void RebuildCover()
@@ -2029,45 +2057,148 @@ void MapTerrainUpdate(IDirect3DDevice9* dev, const float player[3], float reach,
 // server spawns them, and the building's light over each one glowed in the air.
 int MapLightsNear(const float at[3], float radius, MapLight* out, int max)
 {
-    static std::vector<std::pair<float, MapLight>> inReach;
-    static std::vector<const MapLight*> flames;
-    inReach.clear();
-    flames.clear();
-    const float flameReach = radius + 20.0f;   // a flame just out of reach still replaces a light in it
-    for (const MapLight& L : g_objLights)
+    if (max <= 0 || !out)
+        return 0;
+
+    // Cache the most recent result; invalidate on map/file/object-light changes, radius/max changes, or >= 3 yd move.
+    struct NearLightsCache
     {
-        const float dx = L.pos[0] - at[0], dy = L.pos[1] - at[1], dz = L.pos[2] - at[2];
-        if (dx * dx + dy * dy + dz * dz <= flameReach * flameReach)
-            flames.push_back(&L);
-    }
-    for (const std::vector<MapLight>* list : { &g_fileLights, &g_objLights })
-        for (const MapLight& L : *list)
+        bool                  valid = false;
+        unsigned              filesVersion = 0;
+        unsigned              gen = 0;
+        uint32_t              objLightsGen = 0;
+        size_t                objLightsCount = 0;
+        float                 radius = 0.0f;
+        int                   max = 0;
+        float                 at[3] = {};
+        int                   count = 0;
+        std::vector<MapLight> lights;
+    };
+    static NearLightsCache s_cache;
+    if (s_cache.valid && s_cache.filesVersion == g_filesVersion && s_cache.gen == g_gen &&
+        s_cache.objLightsGen == g_objLightsGen && s_cache.objLightsCount == g_objLights.size() &&
+        s_cache.radius == radius && s_cache.max == max)
+    {
+        const float dx = at[0] - s_cache.at[0], dy = at[1] - s_cache.at[1], dz = at[2] - s_cache.at[2];
+        if (dx * dx + dy * dy + dz * dz < 3.0f * 3.0f)
         {
-            const float dx = L.pos[0] - at[0], dy = L.pos[1] - at[1], dz = L.pos[2] - at[2];
-            const float d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 > radius * radius)
-                continue;
-            MapLight kept = L;
-            if (list == &g_fileLights && strcmp(L.what, "BUILDING") == 0)
-            {
-                bool same = false;
-                for (const MapLight* f : flames)
-                {
-                    const BuildingLightIs is = BuildingLightBy(L.pos, f->pos);
-                    same = same || is == BuildingLightIs::SameLamp;
-                    kept.fill = kept.fill || is == BuildingLightIs::Floor;
-                }
-                if (same)
-                    continue;
-            }
-            inReach.emplace_back(d2, kept);
+            for (int i = 0; i < s_cache.count; ++i)
+                out[i] = s_cache.lights[i];
+            return s_cache.count;
         }
+    }
+
+    // Encode (index, source, fill) into a single int so partial_sort swaps 8-byte pairs instead of MapLight structs.
+    constexpr unsigned kSrcObj   = 1u;
+    constexpr unsigned kFillFlag = 2u;
+    constexpr float    kCell     = 8.0f;   // BuildingLightBy matches only when XY distance < 2.5 yd (3x3 covers >= 8 yd)
+
+    static std::vector<std::pair<float, int>> inReach;
+    static std::vector<int>                   flameIdx;
+    static std::vector<int>                   flameNext;
+    static std::unordered_map<long long, int> flameHead;
+    inReach.clear();
+    flameIdx.clear();
+    flameNext.clear();
+    flameHead.clear();
+
+    const float flameReach = radius + 20.0f;   // a flame just out of reach still replaces a light in it
+    const float flameReach2 = flameReach * flameReach;
+    const float radius2 = radius * radius;
+    const int objCount = static_cast<int>(g_objLights.size());
+    for (int oi = 0; oi < objCount; ++oi)
+    {
+        const MapLight& L = g_objLights[oi];
+        const float dx = L.pos[0] - at[0], dy = L.pos[1] - at[1], dz = L.pos[2] - at[2];
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 <= flameReach2)
+        {
+            const long long cx = static_cast<long long>(floorf(L.pos[0] / kCell));
+            const long long cy = static_cast<long long>(floorf(L.pos[1] / kCell));
+            const long long ck = CellKey(cx, cy);
+            const int node = static_cast<int>(flameIdx.size());
+            flameIdx.push_back(oi);
+            auto it = flameHead.find(ck);
+            flameNext.push_back(it != flameHead.end() ? it->second : -1);
+            flameHead[ck] = node;
+        }
+        if (d2 <= radius2)
+            inReach.emplace_back(d2, static_cast<int>((static_cast<unsigned>(oi) << 2) | kSrcObj));
+    }
+
+    const int fileCount = static_cast<int>(g_fileLights.size());
+    for (int fi = 0; fi < fileCount; ++fi)
+    {
+        const FileLight& FL = g_fileLights[fi];
+        const MapLight& L = FL.light;
+        const float dx = L.pos[0] - at[0], dy = L.pos[1] - at[1], dz = L.pos[2] - at[2];
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > radius2)
+            continue;
+        bool fill = L.fill;
+        if (FL.isBuilding && !flameHead.empty())
+        {
+            const long long cx = static_cast<long long>(floorf(L.pos[0] / kCell));
+            const long long cy = static_cast<long long>(floorf(L.pos[1] / kCell));
+            bool same = false;
+            for (long long oy = -1; oy <= 1 && !same; ++oy)
+                for (long long ox = -1; ox <= 1 && !same; ++ox)
+                {
+                    auto it = flameHead.find(CellKey(cx + ox, cy + oy));
+                    if (it == flameHead.end())
+                        continue;
+                    for (int node = it->second; node >= 0; node = flameNext[node])
+                    {
+                        const BuildingLightIs is = BuildingLightBy(L.pos, g_objLights[flameIdx[node]].pos);
+                        if (is == BuildingLightIs::SameLamp)
+                        {
+                            same = true;
+                            break;
+                        }
+                        if (is == BuildingLightIs::Floor)
+                            fill = true;
+                    }
+                }
+            if (same)
+                continue;
+        }
+        inReach.emplace_back(d2, static_cast<int>((static_cast<unsigned>(fi) << 2) | (fill ? kFillFlag : 0u)));
+    }
+
     const int n = (std::min)(max, static_cast<int>(inReach.size()));
     std::partial_sort(inReach.begin(), inReach.begin() + n, inReach.end(),
-                      [](const std::pair<float, MapLight>& a, const std::pair<float, MapLight>& b)
+                      [](const std::pair<float, int>& a, const std::pair<float, int>& b)
                       { return a.first < b.first; });
+    s_cache.lights.resize(n);
     for (int i = 0; i < n; ++i)
-        out[i] = inReach[i].second;
+    {
+        const unsigned code = static_cast<unsigned>(inReach[i].second);
+        const int idx = static_cast<int>(code >> 2);
+        MapLight L;
+        if (code & kSrcObj)
+        {
+            L = g_objLights[idx];
+        }
+        else
+        {
+            L = g_fileLights[idx].light;
+            if (code & kFillFlag)
+                L.fill = true;
+        }
+        out[i] = L;
+        s_cache.lights[i] = L;
+    }
+    s_cache.valid = true;
+    s_cache.filesVersion = g_filesVersion;
+    s_cache.gen = g_gen;
+    s_cache.objLightsGen = g_objLightsGen;
+    s_cache.objLightsCount = g_objLights.size();
+    s_cache.radius = radius;
+    s_cache.max = max;
+    s_cache.at[0] = at[0];
+    s_cache.at[1] = at[1];
+    s_cache.at[2] = at[2];
+    s_cache.count = n;
     return n;
 }
 
@@ -2152,23 +2283,61 @@ void MapObjectsLog(const float at[3], float radius)
     }
     Log("map terrain: %d of %d game objects within %.0f yards", shown, n, radius);
     int lights = 0;
-    for (const std::vector<MapLight>* list : { &g_fileLights, &g_objLights })
-        for (const MapLight& L : *list)
-        {
-            const float dx = L.pos[0] - at[0], dy = L.pos[1] - at[1], dz = L.pos[2] - at[2];
-            const float d = sqrtf(dx * dx + dy * dy + dz * dz);
-            if (d > radius)
-                continue;
-            ++lights;
-            Log("map terrain:   %s light %5.1f yd at (%.1f %.1f %.1f), %s, %s, placed by %s",
-                list == &g_fileLights ? "file" : "object", d, L.pos[0], L.pos[1], L.pos[2], L.what,
-                L.model[0] ? L.model : "(no model)", LightStepName(L.step));
-        }
+    for (const FileLight& FL : g_fileLights)
+    {
+        const MapLight& L = FL.light;
+        const float dx = L.pos[0] - at[0], dy = L.pos[1] - at[1], dz = L.pos[2] - at[2];
+        const float d = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (d > radius)
+            continue;
+        ++lights;
+        Log("map terrain:   file light %5.1f yd at (%.1f %.1f %.1f), %s, %s, placed by %s",
+            d, L.pos[0], L.pos[1], L.pos[2], L.what,
+            L.model[0] ? L.model : "(no model)", LightStepName(L.step));
+    }
+    for (const MapLight& L : g_objLights)
+    {
+        const float dx = L.pos[0] - at[0], dy = L.pos[1] - at[1], dz = L.pos[2] - at[2];
+        const float d = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (d > radius)
+            continue;
+        ++lights;
+        Log("map terrain:   object light %5.1f yd at (%.1f %.1f %.1f), %s, %s, placed by %s",
+            d, L.pos[0], L.pos[1], L.pos[2], L.what,
+            L.model[0] ? L.model : "(no model)", LightStepName(L.step));
+    }
     Log("map terrain: %d lights within %.0f yards", lights, radius);
 }
 
 bool MapIndoors(const float p[3], char* why, size_t whySize, float* roomBox)
 {
+    // Memoize the linear WMO/triangle scan across repeated calls at the same position and map state
+    // (sunshadows + 2x lampglow call this every frame). g_filesVersion bumps whenever tiles or buildings
+    // change or finish loading, and g_gen bumps on map change.
+    struct IndoorsCache
+    {
+        bool     valid = false;
+        float    p[3] = {};
+        unsigned filesVersion = 0;
+        unsigned gen = 0;
+        size_t   instCount = 0;
+        bool     in = false;
+        bool     hasBox = false;
+        float    box[10] = {};
+        char     why[160] = {};
+    };
+    static IndoorsCache s_cache;
+    if (s_cache.valid && s_cache.filesVersion == g_filesVersion && s_cache.gen == g_gen &&
+        s_cache.instCount == g_insts.size() &&
+        s_cache.p[0] == p[0] && s_cache.p[1] == p[1] && s_cache.p[2] == p[2])
+    {
+        if (s_cache.in && roomBox && s_cache.hasBox)
+            memcpy(roomBox, s_cache.box, sizeof(s_cache.box));
+        if (why)
+            strncpy_s(why, whySize, s_cache.why, _TRUNCATE);
+        return s_cache.in;
+    }
+
     // The group under your feet decides (2026-10-20), as the client's own indoor test does. Before, any room
     // whose box held you counted when one of its triangles lay 1.5 to 40 yards over you: in the Undercity's
     // Trade Quarter the ceiling is 61.5 yards up, and the city counted as outdoors.
@@ -2265,23 +2434,49 @@ bool MapIndoors(const float p[3], char* why, size_t whySize, float* roomBox)
                 over = z;
         }
         in = over > 0.0f;
-        if (in && roomBox && static_cast<size_t>(room) * 6 + 5 < on->m->indoor.size())
+        bool hasBox = false;
+        float box[10] = {};
+        if (in && static_cast<size_t>(room) * 6 + 5 < on->m->indoor.size())
         {
             const float* b = &on->m->indoor[static_cast<size_t>(room) * 6];
             const float mid[3] = { 0.5f * (b[0] + b[3]), 0.5f * (b[1] + b[4]), 0.5f * (b[2] + b[5]) };
             for (int i = 0; i < 3; ++i)
             {
-                roomBox[i] = on->p->pos[i] + mid[0] * on->p->rot[0][i] + mid[1] * on->p->rot[1][i] + mid[2] * on->p->rot[2][i];
-                roomBox[3 + i] = 0.5f * (b[3 + i] - b[i]) + 0.5f;
+                box[i] = on->p->pos[i] + mid[0] * on->p->rot[0][i] + mid[1] * on->p->rot[1][i] + mid[2] * on->p->rot[2][i];
+                box[3 + i] = 0.5f * (b[3 + i] - b[i]) + 0.5f;
             }
-            roomBox[6] = on->p->rot[0][0]; roomBox[7] = on->p->rot[0][1];
-            roomBox[8] = on->p->rot[1][0]; roomBox[9] = on->p->rot[1][1];
+            box[6] = on->p->rot[0][0]; box[7] = on->p->rot[0][1];
+            box[8] = on->p->rot[1][0]; box[9] = on->p->rot[1][1];
+            hasBox = true;
+            if (roomBox)
+                memcpy(roomBox, box, sizeof(box));
         }
         if (in)
             said(*on, "room %d, ceiling %.1f yd up", room, over);
         else
             said(*on, "room %d, nothing over you (on its roof)", room);
+        s_cache.valid = true;
+        s_cache.p[0] = p[0]; s_cache.p[1] = p[1]; s_cache.p[2] = p[2];
+        s_cache.filesVersion = g_filesVersion;
+        s_cache.gen = g_gen;
+        s_cache.instCount = g_insts.size();
+        s_cache.in = in;
+        s_cache.hasBox = hasBox;
+        if (hasBox)
+            memcpy(s_cache.box, box, sizeof(box));
+        strncpy_s(s_cache.why, sizeof(s_cache.why), whyText, _TRUNCATE);
+        if (why)
+            strncpy_s(why, whySize, whyText, _TRUNCATE);
+        return in;
     }
+    s_cache.valid = true;
+    s_cache.p[0] = p[0]; s_cache.p[1] = p[1]; s_cache.p[2] = p[2];
+    s_cache.filesVersion = g_filesVersion;
+    s_cache.gen = g_gen;
+    s_cache.instCount = g_insts.size();
+    s_cache.in = in;
+    s_cache.hasBox = false;
+    strncpy_s(s_cache.why, sizeof(s_cache.why), whyText, _TRUNCATE);
     if (why)
         strncpy_s(why, whySize, whyText, _TRUNCATE);
     return in;

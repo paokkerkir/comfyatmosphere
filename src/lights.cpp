@@ -161,6 +161,10 @@ namespace
         uint32_t i = 0;
         while (i + 1 < b.n && b.t[i + 1] <= halfMinutes)
             ++i;
+        // Before the band's first time it is still the last one's colour, on its way over midnight. It went from the
+        // first to the second instead, and far past it: 576 of the 6563 bands start after midnight (2026-12-27).
+        if (static_cast<float>(b.t[0]) > halfMinutes)
+            i = b.n - 1;
         const uint32_t j = (i + 1) % b.n;
         float t0 = static_cast<float>(b.t[i]), t1 = static_cast<float>(b.t[j]), t = halfMinutes;
         if (t < t0) t += 2880.0f;

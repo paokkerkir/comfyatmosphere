@@ -87,7 +87,10 @@ namespace
     void BuildWindFrame()
     {
         const GrassSettings& w = g_cfg.grass;
-        const float t  = (GetTickCount() % 1000000u) * 0.001f;
+        // Seconds since the first frame, the waves' phase kept in double: the clock was cut at 1000 s, and the grass
+        // jumped every 17 minutes (2026-12-27).
+        static const double t0 = Now();
+        const double t = Now() - t0;
         const float a1 = w.directionDeg * (kTwoPi / 360.0f);
         const float a2 = (w.directionDeg + w.crossAngleDeg) * (kTwoPi / 360.0f);
         g_wf.d1[0] = cosf(a1); g_wf.d1[1] = sinf(a1);
@@ -97,8 +100,8 @@ namespace
         g_wf.amp1   = w.amplitude;
         g_wf.amp2   = w.crossAmplitude;
         g_wf.lean   = w.lean;
-        g_wf.phase1 = -fmodf(g_wf.k1 * w.speed * t, kTwoPi);
-        g_wf.phase2 = -fmodf(g_wf.k2 * w.speed * 1.37f * t, kTwoPi);
+        g_wf.phase1 = -static_cast<float>(fmod(static_cast<double>(g_wf.k1) * w.speed * t, kTwoPi));
+        g_wf.phase2 = -static_cast<float>(fmod(static_cast<double>(g_wf.k2) * w.speed * 1.37 * t, kTwoPi));
         g_wf.variance = w.variance;
         g_wf.anchor   = w.anchor;
         g_wf.scale    = w.scale;
@@ -108,16 +111,15 @@ namespace
         if (WindLive(dir, strength))
         {
             static double last = 0.0;
-            static float  gone = 0.0f;
+            static double gone = 0.0;
             const double now = Now();
             gone += w.speed * (0.35f + 0.65f * (std::min)(strength, 3.0f)) * static_cast<float>((std::min)((std::max)(now - last, 0.0), 0.1));
-            gone = fmodf(gone, 100000.0f);
             last = now;
             const float ca = cosf(w.crossAngleDeg * (kTwoPi / 360.0f)), sa = sinf(w.crossAngleDeg * (kTwoPi / 360.0f));
             g_wf.d1[0] = dir[0]; g_wf.d1[1] = dir[1];
             g_wf.d2[0] = dir[0] * ca - dir[1] * sa; g_wf.d2[1] = dir[0] * sa + dir[1] * ca;
-            g_wf.phase1 = -fmodf(g_wf.k1 * gone, kTwoPi);
-            g_wf.phase2 = -fmodf(g_wf.k2 * 1.37f * gone, kTwoPi);
+            g_wf.phase1 = -static_cast<float>(fmod(static_cast<double>(g_wf.k1) * gone, kTwoPi));
+            g_wf.phase2 = -static_cast<float>(fmod(static_cast<double>(g_wf.k2) * 1.37 * gone, kTwoPi));
             g_wf.scale = w.scale * (std::min)(strength, 3.0f);
         }
     }

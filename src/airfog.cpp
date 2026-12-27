@@ -252,7 +252,7 @@ bool AirFogBegin(IDirect3DDevice9* dev, bool vertexShader)
     {
         // Particles alone (their vertex: a place, a colour, one texture coordinate), in the world: a perspective.
         DWORD fvf = 0;
-        d->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         if (fvf != 0x142 || FAILED(d->GetTransform(dev, D3DTS_PROJECTION, &proj)) || proj.m[2][3] == 0.0f)
             return false;
         Mul(proj, g_back, t);

@@ -28,14 +28,12 @@ ComfyAtmosphere_Presets = {
             comfyAA = 0,
             comfyAAQuality = 1,
             comfySharpen = 0,
-            farClip = 477,
-            weatherDensity = 1,
         },
     },
     {
         key = "low",
         label = "Low",
-        desc = "High FPS. Low-res volumetric light, 1024 shadows, fog, basic lamps, FXAA Low, and 627 view distance.",
+        desc = "High FPS. Low-res volumetric light, 1024 shadows, fog, basic lamps, and FXAA Low.",
         cvars = {
             comfyAtmosphere = 1,
             comfyVolume = 1,
@@ -59,14 +57,12 @@ ComfyAtmosphere_Presets = {
             comfyAA = 1,
             comfyAAQuality = 1,
             comfySharpen = 15,
-            farClip = 627,
-            weatherDensity = 2,
         },
     },
     {
         key = "medium",
         label = "Medium",
-        desc = "Balanced performance and visuals. Medium volumetric light, 2048 shadows, water, clouds, FXAA Medium, and 777 view distance.",
+        desc = "Balanced performance and visuals. Medium volumetric light, 2048 shadows, water, clouds, and FXAA Medium.",
         cvars = {
             comfyAtmosphere = 1,
             comfyVolume = 1,
@@ -84,22 +80,18 @@ ComfyAtmosphere_Presets = {
             comfyRays = 1,
             comfyRaysPasses = 2,
             comfyClouds = 1,
-            comfyCloudShapesOn = 0,
             comfyWater = 1,
-            comfyWaterObjects = 0,
             comfyGrass = 1,
             comfyColor = 1,
             comfyAA = 1,
             comfyAAQuality = 2,
             comfySharpen = 25,
-            farClip = 777,
-            weatherDensity = 3,
         },
     },
     {
         key = "high",
         label = "High",
-        desc = "Rich visuals. High volumetric light, soft 2048 shadows, 24 lamps, 3-pass rays, SMAA Medium, and 977 view distance.",
+        desc = "Rich visuals. High volumetric light, soft 2048 shadows, 24 lamps, 3-pass rays, and SMAA Medium.",
         cvars = {
             comfyAtmosphere = 1,
             comfyVolume = 1,
@@ -118,20 +110,17 @@ ComfyAtmosphere_Presets = {
             comfyRaysPasses = 3,
             comfyClouds = 1,
             comfyWater = 1,
-            comfyWaterObjects = 60,
             comfyGrass = 1,
             comfyColor = 1,
             comfyAA = 2,
             comfyAAQuality = 2,
             comfySharpen = 25,
-            farClip = 977,
-            weatherDensity = 3,
         },
     },
     {
         key = "ultra",
         label = "Ultra",
-        desc = "Maximum fidelity (very heavy). Full-res volumetric light, 4096 soft shadows, 32 lamps, SMAA High, and 1277 view distance.",
+        desc = "Maximum fidelity (very heavy). Full-res volumetric light, 4096 soft shadows, 32 lamps, and SMAA High.",
         cvars = {
             comfyAtmosphere = 1,
             comfyVolume = 1,
@@ -150,17 +139,35 @@ ComfyAtmosphere_Presets = {
             comfyRaysPasses = 3,
             comfyClouds = 1,
             comfyWater = 1,
-            comfyWaterObjects = 60,
             comfyGrass = 1,
             comfyColor = 1,
             comfyAA = 2,
             comfyAAQuality = 3,
             comfySharpen = 30,
-            farClip = 1277,
-            weatherDensity = 3,
         },
     },
 }
+
+-- What else costs frames, for the five in their order (2026-12-27). Every preset sets every one: Low after Ultra left the
+-- heavy ones on. Looks that cost next to nothing (the cloud style, the zones, the colours) stay as you have them.
+local SHARED = {
+    comfyWaterObjects = { 0, 0, 0, 60, 60 },
+    comfyAOEnabled    = { 0, 0, 0, 1, 1 },
+    comfySpells       = { 0, 0, 1, 1, 1 },
+    comfyLampWalls    = { 0, 0, 1, 1, 1 },
+    comfyWetGround    = { 0, 0, 1, 1, 1 },
+    comfyDaylight     = { 0, 0, 1, 1, 1 },
+    comfyUnderwater   = { 0, 0, 1, 1, 1 },
+    comfySpellFog     = { 0, 0, 1, 1, 1 },
+    comfyCloudShade   = { 0, 0, 1, 1, 1 },
+    comfyFarHaze      = { 0, 1, 1, 1, 1 },
+    comfyTrees        = { 0, 1, 1, 1, 1 },
+};
+for cvar, values in pairs(SHARED) do
+    for i = 1, table.getn(ComfyAtmosphere_Presets) do
+        ComfyAtmosphere_Presets[i].cvars[cvar] = values[i];
+    end
+end
 
 function ComfyAtmosphere_ApplyPreset(key, onDone)
     local target = nil
@@ -179,12 +186,9 @@ function ComfyAtmosphere_ApplyPreset(key, onDone)
 
     local cvar, val
     for cvar, val in pairs(target.cvars) do
-        -- Leave stock WoW display CVars (farClip, weatherDensity) to the player.
-        if string.sub(cvar, 1, 5) == "comfy" then
-            local ok = pcall(GetCVar, cvar)
-            if ok then
-                pcall(SetCVar, cvar, tostring(val))
-            end
+        local ok = pcall(GetCVar, cvar)
+        if ok then
+            pcall(SetCVar, cvar, tostring(val))
         end
     end
 
@@ -198,7 +202,6 @@ function ComfyAtmosphere_ApplyPreset(key, onDone)
     return true
 end
 
--- Keep stock WoW CVars (farClip, weatherDensity) untouched on first run so existing client settings stay intact.
 function ComfyAtmosphere_InitPresetDefaults()
     ComfyAtmosphereDB = ComfyAtmosphereDB or {}
     ComfyAtmosphereDB.mediumDefaultsApplied = true

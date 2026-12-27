@@ -51,6 +51,7 @@ COMFYATMOSPHERE_BRAZIER_LIGHT  = "Brazier Light";
 COMFYATMOSPHERE_CAMPFIRE_LIGHT = "Campfire Light";
 COMFYATMOSPHERE_CARRIED_LIGHT  = "Carried Torch Light";
 COMFYATMOSPHERE_TERRAIN_LIGHTS = "Game Terrain Lights";
+COMFYATMOSPHERE_LAMP_WALLS     = "Walls Hide Glow";
 COMFYATMOSPHERE_INDOOR_LAMPS   = "Indoor Lamps";
 COMFYATMOSPHERE_LAMPS_DAY      = "Lamps by Day";
 COMFYATMOSPHERE_SPELLS         = "Spell Effects";
@@ -693,6 +694,14 @@ local ENTRIES = {
 		desc = "On: the game's own point lights (torches, NPC torches) light the ground per vertex. Off: they are switched off for the ground only, removing the bright square under a torch; our light on surfaces still lights the ground.",
 		type = "checkbutton",
 		cvar = "comfyTerrainLights",
+	},
+	{
+		-- [lamps] walls.
+		name = "COMFYATMOSPHERE_LAMP_WALLS",
+		desc = "On: a lamp that a wall hides from you does not glow on through the wall. Off: its glow shows faintly on the wall in front of it.",
+		type = "checkbutton",
+		cvar = "comfyLampWalls",
+		dependency = { "comfyLamps", "1" },
 	},
 	{
 		-- Percent: [lamps] indoors.
@@ -3293,7 +3302,7 @@ local WINDOW_SECTIONS = {
 	{ "Fog", { "comfyMist", "comfyMistDensity", "comfyMistHeight", "comfyMistBrightness", "comfyMistSun", "comfyMistToward", "comfyMistHorizon",
 	           "comfyMistReach", "comfyMistSky", "comfyMistPatches", "comfyMistLow", "comfyMistWater",
 	           "comfyMistMorning", "comfyMistLamps", "comfyMistWind", "comfyMistWindDir", "comfySpellFog" } },
-	{ "Lamps", { "comfyLamps", "comfyLampGlow", "comfyLampDistance", "comfyLampMaxLights", "comfyLampMaxDistance", "comfyLanternLight", "comfyTorchLight", "comfyBrazierLight", "comfyCampfireLight", "comfyCarriedLight", "comfyTerrainLights",
+	{ "Lamps", { "comfyLamps", "comfyLampGlow", "comfyLampDistance", "comfyLampMaxLights", "comfyLampMaxDistance", "comfyLanternLight", "comfyTorchLight", "comfyBrazierLight", "comfyCampfireLight", "comfyCarriedLight", "comfyLampWalls", "comfyTerrainLights",
 	             "comfyIndoorLamps", "comfyLampsDay", "comfyHeadlights", "comfyHeadlightStrength", "comfyHeadlightAir", "comfyHeadlightLength", "comfyHeadlightAngle", "comfyLighthouses", "comfyLighthouseBeam", "comfyLighthouseBeacon", "comfyLighthouseLength", "comfyLighthouseDistance", "comfyLighthouseWidth", "comfyLighthouseSpread", "comfyLighthouseSpeed", "comfyLighthouseTwoBeams", "comfyLighthouseGlint", "comfyLighthouseFace", "comfyLighthouseFaceTilt", "comfyLighthouseFaceSoft", "comfyLighthouseWaterWidth" } },
 	{ "Spells", { "comfySpells", "comfySpellQuality", "comfySpellIntensity", "comfySpellRadius", "comfySpellMaxLights", "comfySpellCasting", "comfySpellProjectiles", "comfySpellTotems", "comfySpellAuras", "comfySpellIncludeBuffs", "comfySpellAirGlow", "comfySpellSurface", "comfySpellWeaponEnchants", "comfySpellGroundAoe" } },
 	{ "Shadows", { "comfySunShadows", "comfySunShadowsWorld", "comfySunShadowsTerrain", "comfySunShadowsBuildings", "comfySunShadowsTrees", "comfySunShadowsDoodads", "comfySunShadowsUnits", "comfyShadowLock",
@@ -4357,7 +4366,7 @@ local function WindowBuild()
 			py = py - 18;
 
 			local presets = {
-				{ "verylow", "Very Low", "Minimum GPU load: core effects off, fast view distance." },
+				{ "verylow", "Very Low", "Minimum GPU load: core effects off." },
 				{ "low",     "Low",      "Light fog, lamps & water with low shadow/volume cost." },
 				{ "medium",  "Medium",   "Balanced FXAA, medium shadows & volumetric light." },
 				{ "high",    "High",     "SMAA, 2048 shadows, full water & sun rays." },
@@ -4988,6 +4997,7 @@ local function StatsParse(raw)
 end
 
 -- The rows to show: { header } or { label, value, warn }.
+local statsMapZone;
 local function StatsRows(v)
 	local rows = {};
 	local function G(k)
@@ -5004,10 +5014,14 @@ local function StatsRows(v)
 	local zone = GetRealZoneText() or "";
 	local sub = GetSubZoneText() or "";
 	Row("Zone", (sub ~= "" and sub ~= zone) and (zone .. ", " .. sub) or zone);
-	if not (WorldMapFrame and WorldMapFrame:IsVisible()) then
-		SetMapToCurrentZone();
-	end
+	-- The map is set to your zone when that has changed, or when the last answer was none (another zone browsed): not at
+	-- every refresh, four times a second (2026-12-27).
 	local mx, my = GetPlayerMapPosition("player");
+	if not (WorldMapFrame and WorldMapFrame:IsVisible()) and (zone ~= statsMapZone or not mx or (mx == 0 and my == 0)) then
+		statsMapZone = zone;
+		SetMapToCurrentZone();
+		mx, my = GetPlayerMapPosition("player");
+	end
 	if mx and my and (mx > 0 or my > 0) then
 		Row("Map", string.format("%.1f, %.1f", mx * 100, my * 100));
 	end

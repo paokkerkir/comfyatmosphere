@@ -100,10 +100,34 @@ float4 gInv1 : register(c1);
 float4 gInv2 : register(c2);
 float4 gInv3 : register(c3);
 float4 gZ    : register(c4);        // the world viewport's MinZ, 1 / (MaxZ - MinZ), -, softness^2
-float4 gM    : register(c5);        // yards the line of sight runs on past the surface, debug stage
+float4 gM    : register(c5);        // yards the line of sight runs on past the surface, debug stage, [lamps] walls
 #if NL > 0
 float4 gPos[NL] : register(c8);      // each light: camera-relative position, 1 / reach^2
 float4 gCol[NL] : register(c40);     // each light: colour x gain x density x fade
+float4 gVP[4] : register(c72);       // rows of the camera's view-projection
+// How much of a lamp the camera sees (2026-12-27, the thought from Lumenveil by way of Ildourol 9b9e18d): five points of
+// the depth round its place on the screen. A surface up to a yard before the lamp does not count: it sits in its bowl or
+// its glass. One off the screen's edge cannot be told, and counts as seen.
+float Open(float3 p)
+{
+    float4 c = p.x * gVP[0] + p.y * gVP[1] + p.z * gVP[2] + gVP[3];
+    if (c.w < 0.01)
+        return 1.0;
+    float2 at   = float2(0.5 + 0.5 * c.x / c.w, 0.5 - 0.5 * c.y / c.w);
+    float2 edge = min(at, 1.0 - at);
+    float  on   = saturate(min(edge.x, edge.y) * 20.0);
+    float  dist = length(p);
+    float2 r    = clamp(0.1 * float2(length(float3(gVP[0].x, gVP[1].x, gVP[2].x)), length(float3(gVP[0].y, gVP[1].y, gVP[2].y))) / c.w, 0.0015, 0.0075);
+    float  open = 0.0;
+    [unroll] for (int k = 0; k < 5; ++k)
+    {
+        float2 q  = clamp(at + r * float2(k == 1 ? 1.0 : k == 2 ? -1.0 : 0.0, k == 3 ? 1.0 : k == 4 ? -1.0 : 0.0), 0.001, 0.999);
+        float  z  = min(saturate((tex2Dlod(sDepth, float4(q, 0, 0)).r - gZ.x) * gZ.y), 0.99999);
+        float4 wp = (q.x * 2.0 - 1.0) * gInv0 + (1.0 - q.y * 2.0) * gInv1 + z * gInv2 + gInv3;
+        open += saturate((length(wp.xyz / max(wp.w, 1e-6)) - dist + 1.5 + 0.02 * dist) * 2.0);
+    }
+    return lerp(1.0, open * 0.2, on);
+}
 #endif
 float4 main(float2 uv : TEXCOORD0) : COLOR
 {
@@ -116,7 +140,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     float3 dir = P / max(len, 1e-4);
     if (gM.y > 1.5)
         return float4(saturate(len / 50.0).xxx, 0.0);                      // debug 2: distance read, white = 50 yd
-    len += gM.x;
+    float past = len + gM.x;
     float3 sum = 0.0;
     // Unrolled: a loop indexes the arrays by comparing against every element, 32 compares a light. And
     // with no break: an early break after the last light compiled so that the first light's glow was lost,
@@ -131,7 +155,12 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         [branch] if (w > 0.0)
         {
             float rh = rsqrt(h2);
-            float g  = (atan((len - t0) * rh) + atan(t0 * rh)) * rh;
+            float g  = (atan((past - t0) * rh) + atan(t0 * rh)) * rh;
+            // A lamp 1 to 6 yards behind the wall in this pixel glows on through it: only as far as the lamp itself is
+            // seen. Nearer it is the lamp's own model, and farther next to nothing of the glow lies before the wall.
+            float hid = saturate(t0 - len - 1.0) * saturate((6.0 - t0 + len) * 0.5) * gM.z;
+            [branch] if (hid > 0.0)
+                g *= 1.0 - hid * (1.0 - Open(p));
             sum += gCol[i].rgb * (g * w * w);
         }
     }
@@ -967,8 +996,9 @@ bool LampGlowDraw(IDirect3DDevice9* dev)
     pc[17] = (maxZ - minZ) > 1e-6f ? 1.0f / (maxZ - minZ) : 1.0f;
     pc[18] = 0.0f;
     pc[19] = l.softness * l.softness;
-    pc[20] = l.through; pc[21] = static_cast<float>(l.debug); pc[22] = pc[23] = 0.0f;
+    pc[20] = l.through; pc[21] = static_cast<float>(l.debug); pc[22] = l.walls ? 1.0f : 0.0f; pc[23] = 0.0f;
     d->SetPixelShaderConstantF(dev, 0, pc, 6);
+    d->SetPixelShaderConstantF(dev, 72, &camVP.m[0][0], 4);
 
     const float half[4] = { -1.0f / td.Width, 1.0f / td.Height, 0.0f, 0.0f };
     d->SetVertexShaderConstantF(dev, 0, half, 1);

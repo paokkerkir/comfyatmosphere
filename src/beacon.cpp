@@ -601,8 +601,7 @@ bool BeaconSkipsDraw(IDirect3DDevice9* dev)
     IDirect3DVertexBuffer9* vb = nullptr;
     UINT off = 0, stride = 0;
     d->GetStreamSource(dev, 0, &vb, &off, &stride);
-    if (vb)
-        vb->lpVtbl->Release(vb);   // only compared
+    struct Held { IDirect3DVertexBuffer9* b; ~Held() { if (b) b->lpVtbl->Release(b); } } held = { vb };   // to the end: its size is read below
     for (int i = 0; i < g_lightVbCount; ++i)
         if (vb && g_lightVbs[i] == vb)
             return true;

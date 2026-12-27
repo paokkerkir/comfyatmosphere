@@ -174,7 +174,7 @@ namespace
                 kNightDusk, kNightDawn, kNightFade,
                 kShadowsTerrain, kShadowsBuildings, kShadowsTrees, kShadowsDoodads,
                 kBrazierLight, kCampfireLight, kCarriedLight,
-                kTerrainLights, kGameTerrainShadows,
+                kTerrainLights, kLampWalls, kGameTerrainShadows,
                 kAOEnabled, kAOStrength, kAORadius, kAOBias, kAODistance, kAOQuality,
                 kSpells, kSpellQuality, kSpellIntensity, kSpellRadius, kSpellMaxLights,
                 kSpellCasting, kSpellProjectiles, kSpellAuras, kSpellTotems, kSpellAirGlow, kSpellSurface,
@@ -422,6 +422,7 @@ namespace
         "comfyCampfireLight",
         "comfyCarriedLight",
         "comfyTerrainLights",
+        "comfyLampWalls",
         "comfyGameTerrainShadows",
         "comfyAOEnabled", "comfyAOStrength", "comfyAORadius", "comfyAOBias", "comfyAODistance", "comfyAOQuality",
         "comfySpells", "comfySpellQuality", "comfySpellIntensity", "comfySpellRadius", "comfySpellMaxLights",
@@ -714,6 +715,7 @@ namespace
         case kCampfireLight:    snprintf(out, cap, "%.0f", s.lamps.campfireLight * 100.0f); break;
         case kCarriedLight:     snprintf(out, cap, "%.0f", s.lamps.carriedLight * 100.0f); break;
         case kTerrainLights:    snprintf(out, cap, "%d", s.lamps.terrainLights ? 1 : 0); break;
+        case kLampWalls:        snprintf(out, cap, "%d", s.lamps.walls ? 1 : 0); break;
         case kGameTerrainShadows: snprintf(out, cap, "%d", s.sunShadows.gameTerrainShadows ? 1 : 0); break;
         case kAOEnabled:  snprintf(out, cap, "%d", s.sunShadows.aoEnabled ? 1 : 0); break;
         case kAOStrength: snprintf(out, cap, "%.6g", s.sunShadows.aoStrength); break;
@@ -970,6 +972,7 @@ namespace
         if (c[kCampfireLight].seen)    s.lamps.campfireLight = Clamp(c[kCampfireLight].value * 0.01f, 0.0f, 2.0f);
         if (c[kCarriedLight].seen)     s.lamps.carriedLight  = Clamp(c[kCarriedLight].value * 0.01f, 0.0f, 2.0f);
         if (c[kTerrainLights].seen)    s.lamps.terrainLights = c[kTerrainLights].value != 0.0f;
+        if (c[kLampWalls].seen)        s.lamps.walls = c[kLampWalls].value != 0.0f;
         if (c[kGameTerrainShadows].seen) s.sunShadows.gameTerrainShadows = c[kGameTerrainShadows].value != 0.0f;
         if (c[kAOEnabled].seen)  s.sunShadows.aoEnabled  = c[kAOEnabled].value != 0.0f;
         if (c[kAOStrength].seen) s.sunShadows.aoStrength = Clamp(c[kAOStrength].value, 0.0f, 200.0f);

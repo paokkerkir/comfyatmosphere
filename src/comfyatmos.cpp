@@ -69,6 +69,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdint>
+#include <share.h>
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
@@ -99,15 +100,85 @@ void Log(const char* fmt, ...)
     if (!g_cfg.logEnabled)
         return;
     Guard g;
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, g_logPath, L"a") != 0 || !f)
+    // Held open (2026-12-27): it was opened and closed for every line, and a virus scanner looks at a file each time.
+    // Each line still goes to Windows at once, so a crash loses none. Shared for reading and for deleting.
+    static HANDLE file = INVALID_HANDLE_VALUE;
+    if (file == INVALID_HANDLE_VALUE)
+        file = CreateFileW(g_logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
         return;
-    va_list ap;
+    va_list ap, again;
     va_start(ap, fmt);
-    vfprintf(f, fmt, ap);
+    va_copy(again, ap);
+    static std::string text;
+    char line[1024];
+    const int n = vsnprintf(line, sizeof(line), fmt, ap);
+    if (n >= static_cast<int>(sizeof(line)))
+    {
+        text.resize(static_cast<size_t>(n) + 1);
+        vsnprintf(&text[0], text.size(), fmt, again);
+        text.resize(static_cast<size_t>(n));
+    }
+    else
+        text.assign(n > 0 ? line : "");
+    va_end(again);
     va_end(ap);
-    fputc('\n', f);
-    fclose(f);
+    text += '\n';
+    for (size_t at = text.find('\n'); at != std::string::npos; at = text.find('\n', at + 2))
+        if (at == 0 || text[at - 1] != '\r')
+            text.insert(at, 1, '\r');
+    DWORD put = 0;
+    WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &put, nullptr);
+}
+
+void DrawFvf(IDirect3DDevice9* dev, unsigned long* out)
+{
+    DWORD fvf = 0;
+    dev->lpVtbl->GetFVF(dev, &fvf);
+    *out = fvf;
+    if (fvf)
+        return;
+    // DXVK 3 and Windows' own answer 0 while a declaration is set, where DXVK 2 gives the FVF it says the same as. The
+    // water, the rain and the particles are known by their format: none was then found (2026-12-27, from Ildourol ca83146).
+    IDirect3DVertexDeclaration9* decl = nullptr;
+    dev->lpVtbl->GetVertexDeclaration(dev, &decl);
+    if (!decl)
+        return;
+    D3DVERTEXELEMENT9 el[MAXD3DDECLLENGTH + 1];
+    UINT n = 0;
+    const bool got = SUCCEEDED(decl->lpVtbl->GetDeclaration(decl, nullptr, &n)) && n <= MAXD3DDECLLENGTH + 1 &&
+                     SUCCEEDED(decl->lpVtbl->GetDeclaration(decl, el, &n));
+    decl->lpVtbl->Release(decl);
+    if (!got)
+        return;
+    DWORD f = 0, coords = 0;
+    for (UINT i = 0; i < n && el[i].Stream != 0xFF; ++i)
+    {
+        const D3DVERTEXELEMENT9& e = el[i];
+        if (e.Stream != 0)
+            return;   // no FVF has two streams
+        if (e.Usage == D3DDECLUSAGE_POSITION && e.Type == D3DDECLTYPE_FLOAT3)
+            f |= D3DFVF_XYZ;
+        else if (e.Usage == D3DDECLUSAGE_POSITIONT)
+            f |= D3DFVF_XYZRHW;
+        else if (e.Usage == D3DDECLUSAGE_NORMAL && e.Type == D3DDECLTYPE_FLOAT3)
+            f |= D3DFVF_NORMAL;
+        else if (e.Usage == D3DDECLUSAGE_PSIZE)
+            f |= D3DFVF_PSIZE;
+        else if (e.Usage == D3DDECLUSAGE_COLOR && e.UsageIndex < 2 && e.Type == D3DDECLTYPE_D3DCOLOR)
+            f |= e.UsageIndex ? D3DFVF_SPECULAR : D3DFVF_DIFFUSE;
+        else if (e.Usage == D3DDECLUSAGE_TEXCOORD && e.UsageIndex < 8 && e.Type <= D3DDECLTYPE_FLOAT4)
+        {
+            coords = (std::max)(coords, static_cast<DWORD>(e.UsageIndex) + 1u);
+            f |= e.Type == D3DDECLTYPE_FLOAT1 ? D3DFVF_TEXCOORDSIZE1(e.UsageIndex)
+               : e.Type == D3DDECLTYPE_FLOAT3 ? D3DFVF_TEXCOORDSIZE3(e.UsageIndex)
+               : e.Type == D3DDECLTYPE_FLOAT4 ? D3DFVF_TEXCOORDSIZE4(e.UsageIndex) : 0u;
+        }
+        else
+            return;   // bone weights and the like: none of the formats looked for
+    }
+    *out = f | (coords << D3DFVF_TEXCOUNT_SHIFT);
 }
 
 double Now()
@@ -701,7 +772,7 @@ namespace
             dev->lpVtbl->GetRenderState(dev, D3DRS_SRCBLEND, &src);
             dev->lpVtbl->GetRenderState(dev, D3DRS_DESTBLEND, &dst);
             dev->lpVtbl->GetRenderState(dev, D3DRS_FOGENABLE, &fog);
-            dev->lpVtbl->GetFVF(dev, &fvf);
+            DrawFvf(dev, &fvf);
             IDirect3DBaseTexture9* tex = nullptr;
             dev->lpVtbl->GetTexture(dev, 0, &tex);
             IDirect3DPixelShader9* ps = nullptr;
@@ -982,10 +1053,15 @@ namespace
 
     LONGLONG LogSize()
     {
-        WIN32_FILE_ATTRIBUTE_DATA fa = {};
-        if (!GetFileAttributesExW(g_logPath, GetFileExInfoStandard, &fa))
+        // From the file, not its folder's entry: Windows brings that up to date only as the file is closed.
+        const HANDLE f = CreateFileW(g_logPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f == INVALID_HANDLE_VALUE)
             return 0;
-        return (static_cast<LONGLONG>(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow;
+        LARGE_INTEGER size = {};
+        GetFileSizeEx(f, &size);
+        CloseHandle(f);
+        return size.QuadPart;
     }
 
     void ProbeClipStart()
@@ -1035,8 +1111,8 @@ namespace
         std::string text;
         {
             Guard g;
-            FILE* f = nullptr;
-            if (_wfopen_s(&f, g_logPath, L"rb") != 0 || !f)
+            FILE* f = _wfsopen(g_logPath, L"rb", _SH_DENYNO);   // the log is held open for writing
+            if (!f)
                 return;
             _fseeki64(f, g_clip.offset, SEEK_SET);
             char chunk[65536];
@@ -2105,7 +2181,7 @@ namespace
         d->GetRenderState(dev, D3DRS_SRCBLEND, &src);
         d->GetRenderState(dev, D3DRS_DESTBLEND, &dst);
         d->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zw);
-        d->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         char key[160];
         snprintf(key, sizeof(key), "%-15s tex0=%p ps=%p vs=%p blend=%lu src=%lu dst=%lu zw=%lu fvf=0x%lX", kind, tex, ps,
                  g_vshader, blend, src, dst, zw, fvf);
@@ -2131,7 +2207,7 @@ namespace
     void SkyColours(IDirect3DDevice9* dev, UINT first, UINT nv)
     {
         DWORD fvf = 0;
-        dev->lpVtbl->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         if (fvf != (D3DFVF_XYZ | D3DFVF_DIFFUSE) || nv < 8 || nv > 2048)
             return;
         IDirect3DVertexBuffer9* vb = nullptr;
@@ -2214,7 +2290,7 @@ namespace
                         w = td.Width, h = td.Height;
                 }
                 DWORD fvf = 0;
-                dev->lpVtbl->GetFVF(dev, &fvf);
+                DrawFvf(dev, &fvf);
                 Log("  [draw %4u] LATE %-15s prims=%u verts=%u tex0=%p %ux%u ps=%p vs=%p blend=%u cw=0x%X fvf=0x%X rt=%p",
                     g_probe.draws, kind, pc, nv, ltex, w, h, lps, g_vshader, lblend, lcw, fvf, lrt);
             }
@@ -2253,7 +2329,7 @@ namespace
             char stages[512] = "";
             size_t at = 0;
             DWORD fvf = 0;
-            d->GetFVF(dev, &fvf);
+            DrawFvf(dev, &fvf);
             for (DWORD st = 0; st < 4; ++st)
             {
                 IDirect3DBaseTexture9* t = nullptr;
@@ -2469,7 +2545,7 @@ namespace
             d->GetRenderState(dev, D3DRS_ALPHAREF, &aref);
             d->GetRenderState(dev, D3DRS_CULLMODE, &cull);
             d->GetRenderState(dev, D3DRS_FOGENABLE, &fog);
-            d->GetFVF(dev, &fvf);
+            DrawFvf(dev, &fvf);
             IDirect3DPixelShader9* ps = nullptr;
             d->GetPixelShader(dev, &ps);
             DWORD cop = 0, ca1 = 0, ca2 = 0, aop = 0, tci = 0;
@@ -2492,6 +2568,8 @@ namespace
 
     bool IsGroundDraw(IDirect3DDevice9* dev);
 
+    bool IsSolidWater(IDirect3DDevice9* dev, UINT nv);
+
     inline void CountDraw(IDirect3DDevice9* dev, const char* kind, D3DPRIMITIVETYPE prim, UINT pc,
                           bool indexed = false, UINT first = 0, UINT nv = 0, const void* upData = nullptr)
     {
@@ -2502,7 +2580,7 @@ namespace
         {
             DWORD zwrite = 0;
             dev->lpVtbl->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zwrite);
-            if (zwrite)
+            if (zwrite && !IsSolidWater(dev, nv))
                 WaterNoteUnder(dev, pc, IsGroundDraw(dev));
         }
         if (!g_worldEnded && !g_inPass && g_fogEnable && g_fog.haveColor && (g_fog.color & 0xFFFFFF))
@@ -2658,7 +2736,7 @@ namespace
                                 UINT pc)
     {
         DWORD fvf = 0, lighting = 0;
-        dev->lpVtbl->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         if (fvf != 0x12 || !g_oLightEnable)
             return FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
         dev->lpVtbl->GetRenderState(dev, D3DRS_LIGHTING, &lighting);
@@ -2747,7 +2825,7 @@ namespace
         d->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zw);
         if (src != D3DBLEND_DESTCOLOR || dst != D3DBLEND_SRCCOLOR || zw)
             return false;
-        d->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         IDirect3DBaseTexture9* tex = nullptr;
         d->GetTexture(dev, 0, &tex);
         if (!tex)
@@ -2915,7 +2993,7 @@ namespace
     {
         auto* d = dev->lpVtbl;
         DWORD fvf = 0, blend = 0, zw = 1;
-        d->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         if (fvf != 0x142)
             return false;
         d->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &blend);
@@ -2934,7 +3012,7 @@ namespace
             return false;
         auto* d = dev->lpVtbl;
         DWORD fvf = 0;
-        d->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         if (fvf != 0x142)
             return false;
         IDirect3DBaseTexture9* tex = nullptr;
@@ -3005,7 +3083,7 @@ namespace
         d->GetRenderState(dev, D3DRS_SRCBLEND, &src);
         d->GetRenderState(dev, D3DRS_DESTBLEND, &dst);
         d->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zw);
-        d->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         if (src != D3DBLEND_SRCALPHA || dst != D3DBLEND_INVSRCALPHA || zw || fvf != 0x142)
             return false;
         IDirect3DBaseTexture9* tex = nullptr;
@@ -3299,16 +3377,60 @@ namespace
         return WaterTextureIsWater(dev) && IsLiquidShape(dev, nv);
     }
 
+    // The map's water as the client draws it with SET specular "0" (2026-12-27, from Ildourol 342b661's logs): the same grid
+    // through the texture stages, but solid and into the depth, the sea with a ramp of 8 x 64 for its texture. Until then
+    // it was all left to the game. Lava and slime have textures of their own.
+    bool IsSolidWater(IDirect3DDevice9* dev, UINT nv)
+    {
+        if (nv != 81 || g_vshader || !g_cfg.master || !g_cfg.water.enabled)
+            return false;
+        DWORD fvf = 0, blend = 1, zwrite = 0;
+        dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &blend);
+        if (blend)
+            return false;
+        dev->lpVtbl->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zwrite);
+        if (!zwrite)
+            return false;
+        DrawFvf(dev, &fvf);
+        if (fvf != 0x212)
+            return false;
+        IDirect3DPixelShader9* ps = nullptr;
+        dev->lpVtbl->GetPixelShader(dev, &ps);
+        if (ps)
+        {
+            ps->lpVtbl->Release(ps);
+            return false;
+        }
+        IDirect3DBaseTexture9* tex = nullptr;
+        dev->lpVtbl->GetTexture(dev, 0, &tex);
+        if (!tex)
+            return false;
+        D3DSURFACE_DESC td = {};
+        const bool ramp = tex->lpVtbl->GetType(tex) == D3DRTYPE_TEXTURE &&
+                          SUCCEEDED(reinterpret_cast<IDirect3DTexture9*>(tex)->lpVtbl->GetLevelDesc(
+                              reinterpret_cast<IDirect3DTexture9*>(tex), 0, &td)) && td.Width == 8 && td.Height == 64;
+        tex->lpVtbl->Release(tex);
+        if (!ramp && !WaterTextureIsWater(dev))
+            return false;
+        static bool said = false;
+        if (!said)
+            Log("water: the client draws it solid (specular off); taken by its grid and texture");
+        said = true;
+        return true;
+    }
+
     // The client's liquid by its form alone (see WaterKind): never part of the sky.
     bool IsLiquidForm(IDirect3DDevice9* dev, UINT nv)
     {
         if (g_vshader)
             return false;
+        if (IsSolidWater(dev, nv))
+            return true;
         DWORD blend = 0, fvf = 0;
         dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &blend);
         if (!blend)
             return false;
-        dev->lpVtbl->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         return (fvf == 0x212 && nv == 81) || (fvf == 0x152 && IsBuildingWater(dev, nv));
     }
 
@@ -3442,11 +3564,11 @@ namespace
         if (nv != 81)
             return false;
         DWORD fvf = 0, blend = 0;
-        dev->lpVtbl->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         if (fvf != 0x212)
             return false;
         dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &blend);
-        return blend != 0;
+        return blend != 0 || IsSolidWater(dev, nv);
     }
 
     // Water the checks below used to leave to the game (2026-12-26, the owner: a small turn of the camera and the
@@ -3559,6 +3681,8 @@ namespace
         if (zwrite)
         {
             // Only through a pixel shader already seen drawing the water.
+            if (grid && IsSolidWater(dev, nv))
+                return kWater;
             IDirect3DPixelShader9* known = nullptr;
             if (grid)
                 dev->lpVtbl->GetPixelShader(dev, &known);
@@ -3580,7 +3704,7 @@ namespace
         IDirect3DPixelShader9* ps = nullptr;
         dev->lpVtbl->GetPixelShader(dev, &ps);
         DWORD fvf = 0;
-        dev->lpVtbl->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         if (!ps)
         {
             // Fixed-function texture stages have no shader identity to learn.
@@ -3866,7 +3990,7 @@ namespace
         else if (!g_inPass && !g_vshader && g_mistState > 0 && g_cfg.master && g_cfg.sky.hideRainMist)
         {
             DWORD fvf = 0;
-            dev->lpVtbl->GetFVF(dev, &fvf);
+            DrawFvf(dev, &fvf);
             if (fvf == 0x142 && IsRainMistDraw(dev))
             {
                 if (g_probe.active)
@@ -3926,7 +4050,8 @@ namespace
             }
         }
         NoteOrder(dev, "Indexed", pc, nv);
-        if (!g_inPass)
+        const bool solidWater = !g_inPass && IsSolidWater(dev, nv);
+        if (!g_inPass && !solidWater)   // the water casts no shade
             RecordDraw(dev, true, prim, bvi, mvi, nv, si, pc);
         NoteLampDraw(dev, true, static_cast<UINT>(bvi) + mvi, nv);
         MaybeFireRays(dev);
@@ -4017,12 +4142,14 @@ namespace
                 // Draw the game's water after the scene snapshot and before the
                 // deferred overlay. A discarded pixel or unavailable chunk then
                 // exposes water. Leave depth to the waves wherever they replace it.
-                const bool depth = WaterWritesDepth() && !WaterReplacesSurface();
-                if (depth)
-                    dev->lpVtbl->SetRenderState(dev, D3DRS_ZWRITEENABLE, TRUE);
+                const bool replaced = WaterReplacesSurface();
+                const bool depth = WaterWritesDepth() && !replaced;
+                const bool turned = solidWater ? replaced : depth;   // a solid one writes its depth already
+                if (turned)
+                    dev->lpVtbl->SetRenderState(dev, D3DRS_ZWRITEENABLE, solidWater ? FALSE : TRUE);
                 const HRESULT hr = FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
-                if (depth)
-                    dev->lpVtbl->SetRenderState(dev, D3DRS_ZWRITEENABLE, FALSE);
+                if (turned)
+                    dev->lpVtbl->SetRenderState(dev, D3DRS_ZWRITEENABLE, solidWater ? TRUE : FALSE);
                 const unsigned long long w2 = g_hookTiming ? __rdtsc() : 0;
                 g_inPass = true;
                 WaterAfterDraw(dev, chunk, g_oDrawIdxPrim);
@@ -4518,7 +4645,10 @@ BOOL APIENTRY DllMain(HMODULE self, DWORD reason, LPVOID)
             wcscpy_s(logName, MAX_PATH - (logName - g_logPath), L"Logs\\comfyatmos.log");
         else
             wcscpy_s(logName, MAX_PATH - (logName - g_logPath), L"comfyatmos.log");
-        DeleteFileW(g_logPath);
+        // The last run's is kept beside it (2026-12-27): after a crash the game is started again, and its log was gone.
+        const std::wstring lastRun = std::wstring(g_logPath) + L".1";
+        if (!MoveFileExW(g_logPath, lastRun.c_str(), MOVEFILE_REPLACE_EXISTING))
+            DeleteFileW(g_logPath);
         // A copy loaded by the hot reload: what /atmos set in the last copy, laid over the ini as it was there.
         const std::string handed = HotTake("comfyatmos.overrides");
         for (size_t at = 0; at < handed.size();)

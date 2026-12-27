@@ -87,6 +87,7 @@
 #include "shadercache.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <vector>
 #include <cstdio>
@@ -634,6 +635,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     // The fog's patches: a tiling 3D noise, made once (the CPU copy is kept, so a new device gets the same).
     constexpr int kNoise = 64;
     std::vector<uint32_t>     g_noiseData;      // kept through a Reset; freed at the hot reload's detach
+    std::atomic<int>          g_noiseState{ 0 };   // 1 = being made on a thread, 2 = made
+    HANDLE                    g_noiseThread = nullptr;
     IDirect3DVolumeTexture9*  g_noise = nullptr;
     bool                      g_noiseFailed = false;
     // The ground under the fog: 128 x 128 cells of 8 yards around you (see the top of the file).
@@ -744,23 +747,49 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             v = hi > lo ? (v - lo) / (hi - lo) : 0.5f;
     }
 
+    DWORD WINAPI BuildNoise(void*)
+    {
+        const double t0 = Now();
+        std::vector<float> large, wisps;
+        Octaves(large, 4, 3, 0x1234567u);    // the patches
+        Octaves(wisps, 16, 2, 0x89ABCDEu);   // the wisps in them
+        g_noiseData.resize(large.size());
+        for (size_t i = 0; i < large.size(); ++i)
+            g_noiseData[i] = 0xFF000000u | (static_cast<uint32_t>(large[i] * 255.0f + 0.5f) << 16) |
+                             (static_cast<uint32_t>(wisps[i] * 255.0f + 0.5f) << 8);
+        Log("fog: patch noise made, %d texels a side, in %.0f ms", kNoise, 1000.0 * (Now() - t0));
+        g_noiseState = 2;
+        return 0;
+    }
+
     bool EnsureNoise(IDirect3DDevice9* dev)
     {
         if (g_noise)
             return true;
         if (g_noiseFailed)
             return false;
-        if (g_noiseData.empty())
+        if (g_noiseState != 2)
         {
-            const double t0 = Now();
-            std::vector<float> large, wisps;
-            Octaves(large, 4, 3, 0x1234567u);    // the patches
-            Octaves(wisps, 16, 2, 0x89ABCDEu);   // the wisps in them
-            g_noiseData.resize(large.size());
-            for (size_t i = 0; i < large.size(); ++i)
-                g_noiseData[i] = 0xFF000000u | (static_cast<uint32_t>(large[i] * 255.0f + 0.5f) << 16) |
-                                 (static_cast<uint32_t>(wisps[i] * 255.0f + 0.5f) << 8);
-            Log("fog: patch noise made, %d texels a side, in %.0f ms", kNoise, 1000.0 * (Now() - t0));
+            // On a thread of its own (2026-12-27): 77 ms on the game's, a hitch as the world came up. The fog is even
+            // until it is there.
+            if (g_noiseState == 0)
+            {
+                g_noiseState = 1;
+                if (HANDLE t = CreateThread(nullptr, 0, BuildNoise, nullptr, 0, nullptr))
+                {
+                    SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL);
+                    g_noiseThread = t;
+                }
+                else
+                    BuildNoise(nullptr);
+            }
+            if (g_noiseState != 2)
+                return false;
+        }
+        if (g_noiseThread)
+        {
+            CloseHandle(g_noiseThread);   // done: it set the state last
+            g_noiseThread = nullptr;
         }
         if (FAILED(dev->lpVtbl->CreateVolumeTexture(dev, kNoise, kNoise, kNoise, 1, 0, D3DFMT_A8R8G8B8,
                                                      D3DPOOL_MANAGED, &g_noise, nullptr)) || !g_noise)
@@ -2226,7 +2255,14 @@ bool VolumeActive()
 void VolumeDetach()
 {
     VolumeReset();
+    if (g_noiseThread)   // its code goes with this copy
+    {
+        WaitForSingleObject(g_noiseThread, INFINITE);
+        CloseHandle(g_noiseThread);
+        g_noiseThread = nullptr;
+    }
     std::vector<uint32_t>().swap(g_noiseData);
+    g_noiseState = 0;
 }
 
 void VolumeReset()

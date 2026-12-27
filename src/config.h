@@ -419,6 +419,7 @@ struct LampSettings
                                     // The client's light sits inside the torch head or the brazier bowl,
                                     // and at 0 the bowl hid it from below or from the side
     bool  terrainLights = true;     // 0 = switch off the client's point/spot lights around terrain draws (FVF 0x12)
+    bool  walls        = true;      // a lamp hidden behind a wall does not glow on through it
     bool  sprites      = true;      // also glow around lampposts, found by their glow sprite
     float fogReach     = 2.6f;      // how far into the fog a lamp still glows: the fade (over the far half of
                                     // the fog) stretched by this. Lamp Distance, in percent

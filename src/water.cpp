@@ -5260,7 +5260,7 @@ void WaterProbeDraw(IDirect3DDevice9* dev, const WaterChunk& c, unsigned index, 
         IDirect3DPixelShader9* ps = nullptr;
         dev->lpVtbl->GetPixelShader(dev, &ps);
         DWORD fvf = 0;
-        dev->lpVtbl->GetFVF(dev, &fvf);
+        DrawFvf(dev, &fvf);
         if (++g_pOther <= 12)
         {
             char t[160];
@@ -5691,7 +5691,7 @@ bool WaterGameWake(IDirect3DDevice9* dev)
     d->GetTexture(dev, 0, &tex);
     if (!tex)
         return false;
-    tex->lpVtbl->Release(tex);
+    struct Held { IDirect3DBaseTexture9* t; ~Held() { t->lpVtbl->Release(t); } } held = { tex };   // to the end: it is read below
     if (tex->lpVtbl->GetType(tex) != D3DRTYPE_TEXTURE)
         return false;
     auto* t = reinterpret_cast<IDirect3DTexture9*>(tex);

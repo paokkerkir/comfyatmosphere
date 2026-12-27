@@ -406,6 +406,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             g_underWater = true;
         }
     }
+    // Wholly in the game's fog: nothing of the shade, the Sunlight or the tint shows, so none is looked up (2026-12-27).
+    // The value is what the end of the pass comes to with both clears at 0.
+    [branch] if (gFog.z > 0.5 && gL.y < 0.5 && gL.y > -0.5 &&
+                 min(dot(P, gV.xyz), dot(Ps, gV.xyz)) + gV.w >= gFog.x + 1.0 / max(gFog.y, 1e-6))
+        return float4(0.5, 0.5, 0.5, 1.0);
     // debug 7 (Debug View 28, 2026-10-06): where the pass finds the water's own depth over a bed (blue), so the shade
     // goes on the bed and fades with the water; grey where it does not, so the shade falls on what the depth shows.
     // The owner's ridge under the sea took the sun's tint and Sunlight as if it stood in the open.

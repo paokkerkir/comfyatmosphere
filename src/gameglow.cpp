@@ -25,12 +25,15 @@
 #include "gameglow.h"
 
 #include <string>
+#include <unordered_map>
 
 namespace
 {
-    struct Seen { IDirect3DPixelShader9* ps; bool glow; };
-    Seen g_seen[256];
-    int  g_seenCount = 0;
+    constexpr size_t kSeenMax = 4096;
+    constexpr int    kRejectLogMax = 4;
+    std::unordered_map<IDirect3DPixelShader9*, bool> g_seen;
+    IDirect3DPixelShader9* g_rejectLogged[kRejectLogMax] = {};
+    int g_rejectCount = 0;
     IDirect3DPixelShader9* g_copy = nullptr;
     bool g_copyFailed = false;
 
@@ -72,16 +75,62 @@ namespace
                t.find("dcl_2d s1") != std::string::npos && t.find("dcl_2d s2") == std::string::npos;
     }
 
+    bool IsGlowCandidateHint(const std::string& t)
+    {
+        return t.find("ps_2_0") != std::string::npos &&
+               t.find("dcl_2d s0") != std::string::npos &&
+               t.find("dcl_2d s1") != std::string::npos &&
+               t.find("dcl_2d s2") == std::string::npos &&
+               t.find("lrp") != std::string::npos &&
+               (t.find("v0.z") != std::string::npos || t.find("v0.w") != std::string::npos);
+    }
+
+    void LogGlowCandidateMismatch(IDirect3DPixelShader9* ps, const std::string& t)
+    {
+        if (g_rejectCount >= kRejectLogMax || !IsGlowCandidateHint(t))
+            return;
+        for (int i = 0; i < g_rejectCount; ++i)
+            if (g_rejectLogged[i] == ps)
+                return;
+        g_rejectLogged[g_rejectCount++] = ps;
+        const bool hasLrp = t.find("lrp r2.xyz, v0.z, r0, r1") != std::string::npos;
+        const bool hasMul = t.find("mul r0.xyz, r0, r0") != std::string::npos;
+        const bool hasMad = t.find("mad r0.xyz, r0, v0.w, r2") != std::string::npos;
+        size_t pos = t.find("ps_2_0");
+        if (pos == std::string::npos)
+            pos = 0;
+        std::string flat;
+        flat.reserve(248);
+        for (size_t i = pos; i < t.size() && flat.size() < 240; ++i)
+        {
+            const char c = t[i];
+            if (c == '\0' || c == '\r')
+                continue;
+            if (c == '\n')
+                flat += " | ";
+            else
+                flat += c;
+        }
+        Log("gameglow: unrecognized ps_2_0 glow candidate %p (lrp=%d mul=%d mad=%d): %s",
+            ps, hasLrp ? 1 : 0, hasMul ? 1 : 0, hasMad ? 1 : 0, flat.c_str());
+    }
+
     bool IsGlow(IDirect3DPixelShader9* ps)
     {
-        for (int i = 0; i < g_seenCount; ++i)
-            if (g_seen[i].ps == ps)
-                return g_seen[i].glow;
-        const bool glow = IsGlowComposite(Disassemble(ps));
+        auto it = g_seen.find(ps);
+        if (it != g_seen.end())
+            return it->second;
+        const std::string asmText = Disassemble(ps);
+        const bool glow = IsGlowComposite(asmText);
         if (glow)
             Log("gameglow: pixel shader %p is the Full Screen Glow's composite", ps);
-        if (g_seenCount < 256)
-            g_seen[g_seenCount++] = { ps, glow };
+        else
+            LogGlowCandidateMismatch(ps, asmText);
+        // Full: start again rather than stop remembering (matching 9904524). With a cap that refused new
+        // entries, every shader past the 256th was disassembled on every draw of every frame.
+        if (g_seen.size() >= kSeenMax)
+            g_seen.clear();
+        g_seen[ps] = glow;
         return glow;
     }
 
@@ -137,12 +186,16 @@ bool GameGlowIsCopy(IDirect3DPixelShader9* ps)
 // bump map, as the world.
 void GameGlowForget(IDirect3DPixelShader9* ps)
 {
-    for (int i = 0; i < g_seenCount; ++i)
-        if (g_seen[i].ps == ps)
-        {
-            g_seen[i] = g_seen[--g_seenCount];
-            return;
-        }
+    if (!ps || ps == g_copy)
+        return;
+    g_seen.erase(ps);
+    for (int i = 0; i < g_rejectCount; )
+    {
+        if (g_rejectLogged[i] == ps)
+            g_rejectLogged[i] = g_rejectLogged[--g_rejectCount], g_rejectLogged[g_rejectCount] = nullptr;
+        else
+            ++i;
+    }
 }
 
 void GameGlowReset()
@@ -153,5 +206,8 @@ void GameGlowReset()
         g_copy = nullptr;
     }
     g_copyFailed = false;
-    g_seenCount = 0;
+    g_seen.clear();
+    for (int i = 0; i < kRejectLogMax; ++i)
+        g_rejectLogged[i] = nullptr;
+    g_rejectCount = 0;
 }

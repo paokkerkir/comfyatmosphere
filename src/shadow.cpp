@@ -702,6 +702,17 @@ namespace
         unsigned rng = 0x9E3779B9u;
         std::vector<Obs> prevObs;        // the last drawn frame's, to tell a slow turn from a fast one
         double   prevAt = -1.0, searchedAt = -1.0;
+        // The search everywhere, a part of it each frame (2026-12-27): against the bones as they were when it began.
+        struct Search
+        {
+            int    phase = 0;            // 0 = none, 1 = the whole of each sequence, 2 = round the best
+            size_t seq = 0;
+            float  t = 0.0f, end = 0.0f, dt = 0.0f, bestMs = 0.0f, bestErr = 1e9f;
+            int    best = -1;
+            double at = 0.0;
+            std::vector<Obs> obs, prev;
+        } search;
+        double   searchWait = 0.5;       // seconds to the next, twice as long after each that found nothing
         float    syncErr = -1.0f;        // the probe: the last match's error, matches, full searches
         unsigned syncs = 0, searches = 0;
     };
@@ -1274,8 +1285,76 @@ namespace
         return seq;
     }
 
+    // The clock of an object run on to now.
+    void RunClock(const M2Anim& m, ObjRec& o, double now)
+    {
+        o.ms += static_cast<float>((now - o.clockAt) * 1000.0);
+        o.clockAt = now;
+        for (int n = 0; n < 8 && o.ms > static_cast<float>(m.seqs[o.seq].end); ++n)
+        {
+            const float over = o.ms - static_cast<float>(m.seqs[o.seq].end);
+            o.seq = NextSeq(m, o, o.seq);
+            o.ms = static_cast<float>(m.seqs[o.seq].start) + over;
+        }
+        if (o.ms > static_cast<float>(m.seqs[o.seq].end))
+            o.ms = static_cast<float>(m.seqs[o.seq].start);
+    }
+
+    // On with an object's search until the time is up. True when it has ended.
+    bool SearchStep(const M2Anim& m, ObjRec::Search& s, double until)
+    {
+        const auto look = [&](size_t q, float t) {
+            float e = ObsError(m, s.obs, static_cast<int>(q), t);
+            if (!s.prev.empty() && t - s.dt >= static_cast<float>(m.seqs[q].start))
+                e = 0.5f * (e + ObsError(m, s.prev, static_cast<int>(q), t - s.dt));
+            if (e < s.bestErr)
+            {
+                s.bestErr = e;
+                s.best = static_cast<int>(q);
+                s.bestMs = t;
+            }
+        };
+        for (unsigned n = 1;; ++n)
+        {
+            if (s.phase == 1)
+            {
+                if (s.seq < m.seqs.size() && s.t > static_cast<float>(m.seqs[s.seq].end))
+                {
+                    if (++s.seq < m.seqs.size())
+                        s.t = static_cast<float>(m.seqs[s.seq].start);
+                    continue;
+                }
+                if (s.seq >= m.seqs.size())
+                {
+                    if (s.best < 0)
+                        return true;
+                    s.phase = 2;
+                    s.seq = static_cast<size_t>(s.best);
+                    s.t = (std::max)(s.bestMs - 10.0f, static_cast<float>(m.seqs[s.seq].start));
+                    s.end = (std::min)(s.bestMs + 10.0f, static_cast<float>(m.seqs[s.seq].end));
+                    continue;
+                }
+                look(s.seq, s.t);
+                s.t += 10.0f;
+            }
+            else
+            {
+                if (s.t > s.end)
+                    return true;
+                look(s.seq, s.t);
+                s.t += 1.0f;
+            }
+            if (n % 8 == 0 && Now() >= until)
+                return false;
+        }
+    }
+
     void AnimateObjects(double now)
     {
+        // The searches of a frame share one millisecond (2026-12-27, the thought from cwozycz-sudo's pose_search.h by way of
+        // Ildourol 7bb8a24): each was done whole, and a windmill and a few banners come into view together took a frame.
+        constexpr double kSearchTime = 0.001;
+        double searchLeft = kSearchTime;
         for (ObjRec& o : g_objects)
         {
             if (o.parts.empty())
@@ -1286,16 +1365,7 @@ namespace
             // The clock runs on.
             if (o.timed)
             {
-                o.ms += static_cast<float>((now - o.clockAt) * 1000.0);
-                o.clockAt = now;
-                for (int n = 0; n < 8 && o.ms > static_cast<float>(m->seqs[o.seq].end); ++n)
-                {
-                    const float over = o.ms - static_cast<float>(m->seqs[o.seq].end);
-                    o.seq = NextSeq(*m, o, o.seq);
-                    o.ms = static_cast<float>(m->seqs[o.seq].start) + over;
-                }
-                if (o.ms > static_cast<float>(m->seqs[o.seq].end))
-                    o.ms = static_cast<float>(m->seqs[o.seq].start);
+                RunClock(*m, o, now);
             }
             // The pose the client drew this frame, if it drew the object.
             std::vector<ObjRec::Obs> obs;
@@ -1378,31 +1448,46 @@ namespace
                                 consider(o.seq, t, ObsError(*m, obs, o.seq, t));
                     }
                 }
-                if (bestErr > kSyncErr && now - o.searchedAt > 0.5)   // everywhere, at most twice a second
+                double foundAt = now;
+                if (bestErr <= kSyncErr)
+                    o.search.phase = 0;
+                else
                 {
-                    o.searchedAt = now;
-                    ++o.searches;
-                    const bool prev = !o.prevObs.empty() && now - o.prevAt < 0.5;
-                    const float dt = static_cast<float>((now - o.prevAt) * 1000.0);
+                    ObjRec::Search& s = o.search;
+                    if (!s.phase && now - o.searchedAt > o.searchWait)
+                    {
+                        o.searchedAt = now;
+                        ++o.searches;
+                        s.phase = 1;
+                        s.seq = 0;
+                        s.t = static_cast<float>(m->seqs[0].start);
+                        s.best = -1;
+                        s.bestErr = 1e9f;
+                        s.at = now;
+                        s.obs = obs;
+                        s.dt = static_cast<float>((now - o.prevAt) * 1000.0);
+                        if (!o.prevObs.empty() && now - o.prevAt < 0.5)
+                            s.prev = o.prevObs;
+                        else
+                            s.prev.clear();
+                    }
                     bestErr = 1e9f;
                     bestSeq = -1;
-                    const auto both = [&](int q, float t) {
-                        float e = ObsError(*m, obs, q, t);
-                        if (prev && t - dt >= static_cast<float>(m->seqs[q].start))
-                            e = 0.5f * (e + ObsError(*m, o.prevObs, q, t - dt));
-                        return e;
-                    };
-                    for (size_t q = 0; q < m->seqs.size(); ++q)
-                        for (float t = static_cast<float>(m->seqs[q].start); t <= static_cast<float>(m->seqs[q].end);
-                             t += 10.0f)
-                            consider(static_cast<int>(q), t, both(static_cast<int>(q), t));
-                    if (bestSeq >= 0)
+                    if (s.phase == 2 && s.seq >= m->seqs.size())
+                        s.phase = 0;   // another model's
+                    if (s.phase && searchLeft > 0.0)
                     {
-                        const int q = bestSeq;
-                        const float mid = bestMs;
-                        for (float t = mid - 10.0f; t <= mid + 10.0f; t += 1.0f)
-                            if (t >= static_cast<float>(m->seqs[q].start) && t <= static_cast<float>(m->seqs[q].end))
-                                consider(q, t, both(q, t));
+                        const double from = Now();
+                        if (SearchStep(*m, s, from + searchLeft))
+                        {
+                            s.phase = 0;
+                            bestErr = s.bestErr;
+                            bestSeq = s.best;
+                            bestMs = s.bestMs;
+                            foundAt = s.at;
+                            o.searchWait = bestSeq >= 0 && bestErr <= kSyncErr ? 0.5 : (std::min)(o.searchWait * 2.0, 8.0);
+                        }
+                        searchLeft -= Now() - from;
                     }
                 }
                 o.syncErr = bestErr;
@@ -1411,7 +1496,9 @@ namespace
                     o.timed = true;
                     o.seq = bestSeq;
                     o.ms = bestMs;
-                    o.clockAt = now;
+                    o.clockAt = foundAt;
+                    if (foundAt < now)
+                        RunClock(*m, o, now);
                     ++o.syncs;
                 }
                 else

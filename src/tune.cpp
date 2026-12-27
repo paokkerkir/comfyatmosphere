@@ -193,6 +193,7 @@ namespace
         { "lamps.campfireLight", "Campfire Light" },
         { "lamps.carriedLight",  "Carried Torch Light" },
         { "lamps.terrainLights", "Game Terrain Lights" },
+        { "lamps.walls",         "Walls Hide Glow" },
         { "lamps.indoors",       "Indoor Lamps" },
         { "lamps.day",           "Lamps by Day" },
         { "sunshadows.strength", "Sun Shadow Strength" },
@@ -508,15 +509,24 @@ namespace
         std::string out;
         for (size_t i = 0; i < lines.size(); ++i)
             out += lines[i] + eol;
-        if (_wfopen_s(&f, ConfigIniPath(), L"wb") || !f)
+        // Written beside it and then put in its place (2026-12-27): a crash or a full disk in the middle left half a file.
+        const std::wstring tmp = std::wstring(ConfigIniPath()) + L".tmp";
+        if (_wfopen_s(&f, tmp.c_str(), L"wb") || !f)
         {
             error = "could not write comfyatmos.ini";
             return false;
         }
-        const bool ok = fwrite(out.data(), 1, out.size(), f) == out.size();
-        fclose(f);
+        bool ok = fwrite(out.data(), 1, out.size(), f) == out.size();
+        ok = fclose(f) == 0 && ok;
         if (!ok)
             error = "could not write all of comfyatmos.ini";
+        else if (!MoveFileExW(tmp.c_str(), ConfigIniPath(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        {
+            ok = false;
+            error = "could not write comfyatmos.ini";
+        }
+        if (!ok)
+            DeleteFileW(tmp.c_str());
         return ok;
     }
 

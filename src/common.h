@@ -6,6 +6,10 @@
 void   Log(const char* fmt, ...);
 double Now();
 
+struct IDirect3DDevice9;
+// The vertex format of the next draw, as an FVF: a declaration's too, where the device answers 0 for one (DXVK 3).
+void DrawFvf(IDirect3DDevice9* dev, unsigned long* out);
+
 // Minimal ID3DBlob. d3dcommon.h's definition is awkward under CINTERFACE, and only the two accessors are
 // needed to get bytecode or disassembly text out.
 struct OgBlob;

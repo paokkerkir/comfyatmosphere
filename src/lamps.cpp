@@ -106,7 +106,7 @@ namespace
     constexpr double   kFixedKeep     = 5.0;   // a fixed client light's unseen time counts this many times slower
     constexpr float    kCatchUp       = 6.0f;  // yards a second a client light may have moved while unseen: an
     constexpr float    kCatchUpMax    = 15.0f; // NPC walks on between the frames that name its torch
-    constexpr unsigned kCacheFrames   = 600;   // the shader and declaration caches are dropped this often,
+    constexpr unsigned kCacheFrames   = 600;   // the declaration and texture caches are dropped this often,
                                                // so a freed object's address cannot be taken for a new one
 
     // ---------------------------------------------------------------------------------------------
@@ -459,7 +459,7 @@ namespace
         if (!decl)
         {
             DWORD fvf = 0;
-            dev->lpVtbl->GetFVF(dev, &fvf);
+            DrawFvf(dev, &fvf);
             static DeclInfo fvfInfo;
             fvfInfo = DeclInfo();
             const DWORD p = fvf & D3DFVF_POSITION_MASK;
@@ -1759,7 +1759,8 @@ void LampsFrameEnd()
         if (++g_cacheAge >= kCacheFrames && !g_active)
         {
             g_cacheAge = 0;
-            g_shaders.clear();
+            // Not the shaders (2026-12-27): LampsForgetShader drops one as another is made at its address, and all of
+            // them were taken apart again every 600 frames, a hitch every few seconds.
             g_decls.clear();
             g_texs.clear();
         }

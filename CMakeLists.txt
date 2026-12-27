@@ -100,7 +100,7 @@ else()
 endif()
 
 if(MSVC)
-    target_compile_options(comfyatmos PRIVATE /W3 /permissive- /GS-)
+    target_compile_options(comfyatmos PRIVATE /W3 /permissive-)
 endif()
 
 # CPU-only checks for time modes; no client, renderer or graphics device needed.
