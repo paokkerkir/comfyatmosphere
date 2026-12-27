@@ -189,7 +189,7 @@ struct ShadowSettings
     int   minTriangles  = 200;    // models with fewer triangles stay out of the far map past 60 yards.
                                   // At 100, 1,400 of 4,457 far-map draws went, and neither 100 nor
                                   // 200 could be told apart in game (2026-09-29)
-    int   farEvery      = 2;      // of those rebuilds, the far map is redrawn on every Nth; the near map
+    int   farEvery      = 4;      // of those rebuilds, the far map is redrawn on every Nth; the near map
                                   // on each. The far map's shade barely changes, and it was half the cost
     int   mapEvery      = 2;      // rebuild the map every N frames, 1..8 (the Shadow Redraw control). The map is anchored in the world and
                                   // the light is smoothed over time, so 3 takes two thirds off the cost
