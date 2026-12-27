@@ -2264,6 +2264,44 @@ namespace
         }
         const bool early    = g_probe.draws < 300;
         const bool boundary = g_probe.boundary != 0xFFFFFFFF && g_probe.draws <= g_probe.boundary + 40;
+        // Every see-through draw of the world after those, in short (2026-12-28, the owner: a thin white line through the
+        // middle of the screen in rain, which no test of ours shows): the rain, the splashes and the particles come late.
+        if (!early && !g_worldEnded)
+        {
+            static unsigned listed = 0, last = 0;
+            if (g_probe.draws < last)
+                listed = 0;
+            last = g_probe.draws;
+            DWORD on = 0;
+            dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &on);
+            if (on && listed < 1500)
+            {
+                ++listed;
+                DWORD src = 0, dst = 0, zen = 0, zw = 0, fvf = 0;
+                UINT w = 0, h = 0;
+                IDirect3DBaseTexture9* tex = nullptr;
+                IDirect3DPixelShader9* ps = nullptr;
+                dev->lpVtbl->GetRenderState(dev, D3DRS_SRCBLEND, &src);
+                dev->lpVtbl->GetRenderState(dev, D3DRS_DESTBLEND, &dst);
+                dev->lpVtbl->GetRenderState(dev, D3DRS_ZENABLE, &zen);
+                dev->lpVtbl->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zw);
+                dev->lpVtbl->GetPixelShader(dev, &ps);
+                dev->lpVtbl->GetTexture(dev, 0, &tex);
+                DrawFvf(dev, &fvf);
+                if (tex && tex->lpVtbl->GetType(tex) == D3DRTYPE_TEXTURE)
+                {
+                    D3DSURFACE_DESC td = {};
+                    auto* t2 = reinterpret_cast<IDirect3DTexture9*>(tex);
+                    if (SUCCEEDED(t2->lpVtbl->GetLevelDesc(t2, 0, &td)))
+                        w = td.Width, h = td.Height;
+                }
+                Log("  [draw %4u] BLEND %s prim=%d prims=%u verts=%u tex0=%p %ux%u ps=%p vs=%p fvf=0x%X blend %u/%u z=%u zw=%u "
+                    "at (%.1f %.1f %.1f)", g_probe.draws, kind, static_cast<int>(prim), pc, nv, tex, w, h, ps, g_vshader, fvf,
+                    src, dst, zen, zw, g_world.m[3][0], g_world.m[3][1], g_world.m[3][2]);
+                if (ps) ps->lpVtbl->Release(ps);
+                if (tex) tex->lpVtbl->Release(tex);
+            }
+        }
         if (!early && !boundary)
         {
             if (!g_probe.afterPass)

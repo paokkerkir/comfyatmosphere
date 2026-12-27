@@ -5271,6 +5271,17 @@ static bool WornViewNearby(UINT verts)
     return verts && worn.count(verts) != 0;
 }
 
+bool ShadowIsUnitModel(IDirect3DVertexBuffer9* vb, IDirect3DVertexShader9* vs, UINT stride)
+{
+    if (!vb)
+        return false;
+    if (!g_unitModels.empty() && g_unitModels.count(ModelKey(vb, vs)) != 0)
+        return true;
+    // Not seen by the shadows yet, or they are off: by the vertices of the models the units round you wear.
+    D3DVERTEXBUFFER_DESC d = {};
+    return stride && SUCCEEDED(vb->lpVtbl->GetDesc(vb, &d)) && WornViewNearby(d.Size / stride);
+}
+
 bool ShadowIsUnitDraw(IDirect3DDevice9* dev)
 {
     // Without the cache: a unit's attachments (its weapons, helmet, shoulders) are item models, not views of its

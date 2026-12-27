@@ -212,7 +212,9 @@ O main(float3 p : POSITION, float2 uv : TEXCOORD0)
     const float2 gp = clamp(g, 0.0, 8.0);
     const float  md = gDepthV.x >= 0.0 ? tex2Dlod(sDepthV, float4((gp.x * 9.0 + gp.y + 0.5) / 81.0, gDepthV.x, 0, 0)).r
                                        : -1.0;
-    const float mapDepth = seaP > 0.5 ? uv.y * 148.0 : md >= 0.0 ? md : uv.y * 28.5;
+    // The sea's too (2026-12-28, the owner, Alah'Thalas): there two chunks side by side store 0 and 148 yards for the very
+    // points they share, so the swell lifted one and left the other flat: a step in the water, with the bed in it.
+    const float mapDepth = md >= 0.0 ? md : uv.y * (seaP > 0.5 ? 148.0 : 28.5);
     float  amp = city || !touchesWet ? 0.0 : gSw.w * lerp(gSs.z, 1.0, seaP) * saturate((mapDepth - 2.5) / 4.0);
     // The open sea settles (2026-10-03): far out, real water reads as flat, and the grid's big triangles of
     // swell were the part that looked wrong. Gone between 80 and 220 yards; the light follows (amp).
@@ -1579,6 +1581,9 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
 #endif
     // The glint of the sun, or by night of the larger moon, and of the other moon (2026-10-03). Glint Size
     // widens both: the powers fall with its square, so a size of 2 spreads the glint twice as wide.
+    // Under the sun and the moon as the camera sees them, as it must be, so it moves over the water as the camera goes round
+    // the player. Wide and dim since 2026-12-28 (the owner: small and hard, its every move caught the eye). Worked out from
+    // the player's head for a day: it held still, but no longer lay under the moon.
     float  sd   = saturate(dot(R, gSun.xyz));
     float  sd2  = saturate(dot(R, gMoon2.xyz));
 #ifdef WATER_SEA
@@ -1586,18 +1591,18 @@ float4 main(float3 rel : TEXCOORD0, float amp : TEXCOORD1, float gd : TEXCOORD2,
     // shoulder keeps its middle from burning out.
     float3 glint = 0.0;
     {
-        const float al = clamp(alpha + 0.03 / max(gGlint.x, 0.05), 0.02, 0.6), a2 = al * al;
+        const float al = clamp(alpha * 1.3 + 0.08 / max(gGlint.x, 0.05), 0.05, 0.6), a2 = al * al;
         const float3 h1 = normalize(gSun.xyz - dir), h2 = normalize(gMoon2.xyz - dir);
         const float  q1 = saturate(dot(N, h1)), q2 = saturate(dot(N, h2));
         const float  d1 = q1 * q1 * (a2 - 1.0) + 1.0, d2 = q2 * q2 * (a2 - 1.0) + 1.0;
         const float  f1 = 0.02 + 0.98 * pow(1.0 - saturate(-dot(dir, h1)), 5.0), f2 = 0.02 + 0.98 * pow(1.0 - saturate(-dot(dir, h2)), 5.0);
         const float  g1 = (gSun.w * a2 / (d1 * d1) * f1 * saturate(gSun.z * 8.0) + gMoon2.w * a2 / (d2 * d2) * f2) * 0.7;
-        glint = gSunC.rgb * (0.9 * (1.0 - exp(-g1)));
+        glint = gSunC.rgb * (0.6 * (1.0 - exp(-g1)));
     }
 #else
-    float  gp1  = 700.0 * gGlint.x, gp2 = 60.0 * gGlint.x;
-    float3 glint = gSunC.rgb * (gSun.w * (pow(sd, gp1) * 8.0 + pow(sd, gp2) * 0.25) +
-                                gMoon2.w * (pow(sd2, gp1) * 8.0 + pow(sd2, gp2) * 0.25));
+    float  gp1  = 240.0 * gGlint.x, gp2 = 30.0 * gGlint.x;
+    float3 glint = gSunC.rgb * (gSun.w * (pow(sd, gp1) * 2.6 + pow(sd, gp2) * 0.2) +
+                                gMoon2.w * (pow(sd2, gp1) * 2.6 + pow(sd2, gp2) * 0.2));
 #endif
     // The lighthouse's glitter (2026-10-05, the owner): the waves catching its lamp, a broken path of light across
     // the water toward you, as the moon's. Narrower than the moon's, warm, and less the further the lamp.
@@ -1983,7 +1988,7 @@ float4 main(float2 vpos : VPOS) : COLOR
     // files change, the least lately used given up for a new one. Read by the vertex shader (kDepthSampler).
     IDirect3DTexture9*      g_depthTex = nullptr;
     bool                    g_depthFailed = false, g_depthBound = false;
-    constexpr int           kDepthRows = 256;
+    constexpr int           kDepthRows = 1024;   // the sea's chunks too since 2026-12-28
     constexpr DWORD         kDepthSampler = D3DVERTEXTEXTURESAMPLER0;
     long long               g_depthKey[kDepthRows];
     unsigned                g_depthUsed[kDepthRows];
@@ -4647,6 +4652,16 @@ static float ChunkDepthRow(IDirect3DDevice9* dev, float cornerX, float cornerY, 
         g_depthUsed[it->second] = frame;
         return (it->second + 0.5f) / kDepthRows;
     }
+    // New ones far off a few a frame: where the open sea comes into view there are hundreds. The swell ends at 220 yards.
+    static unsigned missFrame = ~0u;
+    static int      misses = 0;
+    if (missFrame != frame)
+    {
+        missFrame = frame;
+        misses = 0;
+    }
+    if (std::hypot(cornerX - 16.7f - g_psc[28], cornerY - 16.7f - g_psc[29]) > 260.0f && ++misses > 8)
+        return -1.0f;
     float depth[81];
     bool any = false;
     for (int r = 0; r < 9; ++r)
@@ -4793,8 +4808,8 @@ void WaterAfterDraw(IDirect3DDevice9* dev, const WaterChunk& c, WaterDrawFn draw
     vc[42] = g_cfg.water.lakeWaves;
     memcpy(vc + 44, kAllWet, sizeof(kAllWet));   // c251: the water part's; the sand part's own grid sets its cells
     const bool sea = !c.city && SeaPoints(p.world.m[3][0] + g_psc[28], p.world.m[3][1] + g_psc[29], vc + 48);
-    // c253: the chunk's row of the map's depths (ChunkDepthRow). Not for the sea, whose vertices carry it.
-    vc[52] = c.city || sea ? -1.0f : ChunkDepthRow(dev, p.world.m[3][0] + g_psc[28], p.world.m[3][1] + g_psc[29], g_frameNo);
+    // c253: the chunk's row of the map's depths (ChunkDepthRow). The sea's as well since 2026-12-28 (see the shader).
+    vc[52] = c.city ? -1.0f : ChunkDepthRow(dev, p.world.m[3][0] + g_psc[28], p.world.m[3][1] + g_psc[29], g_frameNo);
 
     // c211, the swash's length along the shore and its speed (2026-10-05): as the wet sand pass's c212.
     // And whether this chunk is the sea (a cell of its own, SeaPoints), and the share a lake gets.

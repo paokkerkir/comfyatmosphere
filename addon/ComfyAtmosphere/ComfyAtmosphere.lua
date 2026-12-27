@@ -86,6 +86,7 @@ COMFYATMOSPHERE_SHADOW_LOCK    = "Lock Shadow Angle";
 COMFYATMOSPHERE_SHADOW_TILT    = "Shadow Angle";
 COMFYATMOSPHERE_SHADOW_RISE_FROM = "Low Sun From";
 COMFYATMOSPHERE_SHADOW_HIGHEST = "Highest Sun";
+COMFYATMOSPHERE_SHADOW_LOWEST = "Lowest Sun";
 COMFYATMOSPHERE_SUNLIGHT       = "Sunlight";
 COMFYATMOSPHERE_TREE_SHADE     = "Tree Shadow Strength";
 COMFYATMOSPHERE_FOLIAGE_SIZE   = "Foliage Shade Size";
@@ -818,6 +819,18 @@ local ENTRIES = {
 		dependency = { "comfySunShadows", "1", "comfyShadowLock", "0" },
 		minval = 10,
 		maxval = 89,
+		step = 1,
+		numberLabels = 1,
+	},
+	{
+		-- Degrees: [sunshadows] lowest (2026-12-28).
+		name = "COMFYATMOSPHERE_SHADOW_LOWEST",
+		desc = "The lowest the shadows' light stands, in degrees. At 25 no shadow is longer than about twice the height of what casts it; 0 follows the sun and the moon down to the horizon, with very long shadows.",
+		type = "slider",
+		cvar = "comfyShadowLowest",
+		dependency = { "comfySunShadows", "1", "comfyShadowLock", "0" },
+		minval = 0,
+		maxval = 60,
 		step = 1,
 		numberLabels = 1,
 	},
@@ -3306,7 +3319,7 @@ local WINDOW_SECTIONS = {
 	             "comfyIndoorLamps", "comfyLampsDay", "comfyHeadlights", "comfyHeadlightStrength", "comfyHeadlightAir", "comfyHeadlightLength", "comfyHeadlightAngle", "comfyLighthouses", "comfyLighthouseBeam", "comfyLighthouseBeacon", "comfyLighthouseLength", "comfyLighthouseDistance", "comfyLighthouseWidth", "comfyLighthouseSpread", "comfyLighthouseSpeed", "comfyLighthouseTwoBeams", "comfyLighthouseGlint", "comfyLighthouseFace", "comfyLighthouseFaceTilt", "comfyLighthouseFaceSoft", "comfyLighthouseWaterWidth" } },
 	{ "Spells", { "comfySpells", "comfySpellQuality", "comfySpellIntensity", "comfySpellRadius", "comfySpellMaxLights", "comfySpellCasting", "comfySpellProjectiles", "comfySpellTotems", "comfySpellAuras", "comfySpellIncludeBuffs", "comfySpellAirGlow", "comfySpellSurface", "comfySpellWeaponEnchants", "comfySpellGroundAoe" } },
 	{ "Shadows", { "comfySunShadows", "comfySunShadowsWorld", "comfySunShadowsTerrain", "comfySunShadowsBuildings", "comfySunShadowsTrees", "comfySunShadowsDoodads", "comfySunShadowsUnits", "comfyShadowLock",
-	               "comfyShadowTilt", "comfyShadowRiseFrom", "comfyShadowHighest", "comfySunShadowStrength", "comfySunShadowsNight",
+	               "comfyShadowTilt", "comfyShadowRiseFrom", "comfyShadowHighest", "comfyShadowLowest", "comfySunShadowStrength", "comfySunShadowsNight",
 	               "comfySunShadowsUnitStrength", "comfyGameTerrainShadows", "comfySunShadowsBody", "comfyShadowOnWater", "comfySunGlide", "comfyTreeShade", "comfyFoliageShadeSize", "comfyFoliageShadeEdge", "comfyFoliageSelfShade", "comfyFoliageCreatureShadow", "comfySunlight", "comfyShadeTint",
 	               "comfySunTint", "comfyShadowResolution", "comfyShadowSoftness", "comfyShadowEvery",
 	               "comfyShadowNear", "comfyShadowRange", "comfyShadowMidRange", "comfyShadowMinTriangles", "comfyShadowFarEvery",

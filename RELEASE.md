@@ -49,6 +49,11 @@ Wind speed moves grass, leaves and trees alike, and each zone has its own (**Win
 
 Most of these come from [Ildourol's fork](https://github.com/Ildourol/comfyatmosphere/commits/dev), 26 and 27 December.
 
+- **Lowest Sun** (Shadows page, 25 degrees): with the sun or moon low, shadows no longer grow longer than about twice what casts them. 0 gives the true length.
+- The glint of the sun and moon on water is wider, softer and dimmer, and puddles are blurrier, so neither catches the eye as the camera turns.
+- Wet steps shimmer less and no longer show squares.
+- At some shores, as in Alah'Thalas, a part of the sea lay lower than the rest.
+- A plant you touch gives way in its leaves; its stem and root stay. Beside a bush, a character's hair no longer swells.
 - With WoW's `specular` set to 0, the water stayed the game's own and lamps did not light the ground. Both have the effects now.
 - Water and ground are recognised on newer DXVK versions too.
 - Between midnight and a zone's first set hour, some zones showed the wrong sky and water colours.

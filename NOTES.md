@@ -4539,3 +4539,25 @@ driver and lost its effects.
 **Shade in full fog** is not looked up: 0.07 ms saved in thick fog, nothing lost elsewhere.
 
 **Presets.** `SHARED` in `Presets.lua` holds what each of the five sets beyond its own list. Test: `addon/pre.lua`.
+
+## The fifth build's list (2026-12-28)
+
+None of it confirmed in game yet.
+
+**Sea lower in one part.** 17 of 120 neighbouring sea chunks near 4162, -2750 store different depths along their shared edge, so one rose with
+the waves and the next did not. The sea's depth now comes from the ground's heights (`ChunkDepthRow`) for every chunk.
+
+**Glint and puddles.** Worked out from the player's head, the glint held still as the camera went round, but no longer lay under the moon. It
+follows the camera again, wide and dim. A puddle's mirror takes 8 samples, spread wider the further off what it shows is.
+
+**Wet steps.** The grid of roofs also holds the ground and how level it is, read between its cells. It fills from the camera outwards: in the
+texture's own order the ground had no puddles for seconds after a login, up to a straight edge.
+
+**Long shadows.** True for a moon 5 to 8 degrees up. `[sunshadows] lowest` keeps the light at 25 degrees or more for the shadows.
+
+**Swollen hair.** Within reach of a bush the character's own model was taken for it and pushed outwards. `ShadowIsUnitModel` keeps units out.
+
+**Open: a thin white line in rain** through the exact middle of the screen, in 4 of 25 screenshots (00-29-54, 00-31-19, 00-39-01, 00-39-11). Its
+tilt goes with the camera (1.23 to 1.79). Two lines, one dotted, thinner towards the middle, over everything, the character too. It adds light of
+the sky's colour. Not the swollen hair, not the streaks' blending, not the splashes; 630 views of the host show none. The probe (F12) now lists
+every blended draw after the 300th as `BLEND`: one taken with the line in view should name the draw.

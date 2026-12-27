@@ -77,11 +77,11 @@ float4 gL3      : register(c13);
 float4 gHaze    : register(c14);    // the horizon's colour; w how much, 0..1
 float4 gGlow    : register(c15);    // the colour toward the sun; w its share
 float4 gH       : register(c16);    // where the haze starts, 1 / its length, 1 / its height, its floor less the camera's height
-float4 gDbg     : register(c17);    // x debug, y how hard it rains
+float4 gDbg     : register(c17);    // x debug, y how hard it rains, z a pixel's size a yard off, in the noise's texels at size 1
 #ifdef WET
 sampler2D sUnder : register(s2);    // the depth under the water
 sampler2D sBody  : register(s3);    // 1 on a player or a creature
-sampler2D sRoof  : register(s4);    // r the roofs' heights, g the ground's, less gRoof.z
+sampler2D sRoof  : register(s4);    // r the roofs' heights, g the ground's or the floor's on it, less gRoof.z; b, a how level each is
 sampler2D sScene : register(s5);    // the picture so far
 float4 gWet     : register(c18);    // how wet, the puddles, the lights' strength, 1: there is a body mask
 float4 gPud     : register(c19);    // the puddles' noise: xy its offset, z 1 / size, w the time
@@ -154,37 +154,60 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     N = normalize(N + float3(0.0, 0.0, 1e-7));
     N = dot(N, P) > 0.0 ? -N : N;
     float  jump = abs(ddx(len)) + abs(ddy(len));
-    [branch] if (!sky && !isFar && len < 220.0 && N.z > 0.2)
+    [branch] if (!sky && !isFar && len < 220.0 && (N.z > 0.2 || len > 12.0))
     {
+        // The roofs and the ground here, from the four cells round the point (2026-12-28, the owner: on steps the wet lay in
+        // squares, the grid's 2-yard cells). Between them the heights run straight, as steps do from afar.
+        float2 gc = (gRoof.xy + P.xy * gRoof.w) * 128.0 - 0.5, gf = frac(gc), gb = (floor(gc) + 0.5) / 128.0;
+        const float cs = 1.0 / 128.0;
+        float4 r00 = tex2Dlod(sRoof, float4(gb, 0, 0)), r10 = tex2Dlod(sRoof, float4(gb + float2(cs, 0.0), 0, 0));
+        float4 r01 = tex2Dlod(sRoof, float4(gb + float2(0.0, cs), 0, 0)), r11 = tex2Dlod(sRoof, float4(gb + cs, 0, 0));
+        float4 gw = float4((1.0 - gf.x) * (1.0 - gf.y), gf.x * (1.0 - gf.y), (1.0 - gf.x) * gf.y, gf.x * gf.y);
+        float4 rs = r00 * gw.x + r10 * gw.y + r01 * gw.z + r11 * gw.w;   // heights with an unknown cell among them are far below
+        rs.xy += gRoof.z;
+        float4 rh = float4(r00.r, r10.r, r01.r, r11.r) + gRoof.z;
+        float  open = max(dot(gw, smoothstep(-1.5, -0.6, P.z - rh)), smoothstep(-1.5, -0.6, P.z - rs.x) * step(-5000.0, min(min(rh.x, rh.y), min(rh.z, rh.w))));
+        float  onR = 1.0 - smoothstep(0.4, 1.2, abs(P.z - rs.x)), onG = 1.0 - smoothstep(0.4, 1.2, abs(P.z - rs.y));
+        float  land = max(onR, onG);                           // on a surface the map knows
+        float  flatK = max(onR * rs.z, onG * rs.w);              // and a level one
+        // Steps: a surface the map knows that is not level. Their treads and fronts are a pixel or two far off, and wet by
+        // their facing they shimmered as the camera turned. There all of it is damp alike, with no shine to speak of.
+        float  steps = land * (1.0 - flatK) * smoothstep(12.0, 40.0, len);
+        // There, and on all known ground far off, the facing is the grid's: the slope the steps make as a whole.
+        float  soft = max(steps, land * smoothstep(30.0, 60.0, len));
+        float4 sf = onR > onG ? rh : float4(r00.g, r10.g, r01.g, r11.g);
+        float2 gr = float2(lerp(sf.y - sf.x, sf.w - sf.z, gf.y), lerp(sf.z - sf.x, sf.w - sf.y, gf.x)) * 0.5;   // 2-yard cells
+        N = normalize(lerp(N, normalize(float3(-gr, 1.0)), soft));
         float up = smoothstep(0.35, 0.8, N.z);
         // Not across an outline, where the neighbours are of two things; not on water, a body, or under a roof.
-        up *= 1.0 - smoothstep(0.35, 0.9, jump * abs(dot(N, dir)) / (0.02 * len + 0.05));
+        up *= lerp(1.0 - smoothstep(0.35, 0.9, jump * abs(dot(N, dir)) / (0.02 * len + 0.05)), 1.0, soft);
         up *= 1.0 - smoothstep(130.0, 220.0, len);
         float under = tex2Dlod(sUnder, float4(uv, 0, 0)).r;
         up *= under - raw > 2e-6 ? 0.0 : 1.0;
         up *= gWet.w > 0.5 ? 1.0 - tex2Dlod(sBody, float4(uv, 0, 0)).r : 1.0;
-        float2 ruv = gRoof.xy + P.xy * gRoof.w;
-        float2 rg = tex2Dlod(sRoof, float4(ruv, 0, 0)).rg + gRoof.z;
         float  inGrid = 1.0 - smoothstep(95.0, 120.0, max(abs(P.x), abs(P.y)));
-        up *= inGrid > 0.0 ? smoothstep(-1.5, -0.6, P.z - rg.x) : 1.0;
+        up *= lerp(1.0, open, saturate(inGrid * 4.0));
         float wet = gWet.x * up;
         [branch] if (wet > 0.004)
         {
             float2 pp = P.xy * gPud.z + gPud.xy;
-            float  fine = tex2Dlod(sNoise, float4(pp * 13.0, 0, 1)).g;
-            float  n  = tex2Dlod(sNoise, float4(pp, 0, 1)).a * 0.58 + tex2Dlod(sNoise, float4(pp * 4.0, 0, 1)).r * 0.32 + fine * 0.10;
+            // The noise as fine as a pixel here can show and no finer (2026-12-28, the owner: steps shimmered as the camera
+            // turned): read in full detail, its grain far off fell between the pixels.
+            float  lod0 = log2(max(len * gDbg.z / max(abs(dot(N, dir)), 0.06), 1e-5));
+            float  fine = tex2Dlod(sNoise, float4(pp * 13.0, 0, max(lod0 + 3.7, 1.0))).g;
+            float  n  = tex2Dlod(sNoise, float4(pp, 0, max(lod0, 1.0))).a * 0.58 + tex2Dlod(sNoise, float4(pp * 4.0, 0, max(lod0 + 2.0, 1.0))).r * 0.32 + fine * 0.10;
             // Puddles on the ground and the streets the map knows, and on nothing that moves.
-            float  land = max(1.0 - smoothstep(1.2, 2.2, abs(P.z - rg.y)), 1.0 - smoothstep(0.8, 1.4, abs(P.z - rg.x)));
-            float  level = smoothstep(0.93, 0.985, N.z) * land * inGrid * step(0.001, gWet.y);
+            float  level = smoothstep(0.93, 0.985, N.z) * flatK * (1.0 - steps) * inGrid * step(0.001, gWet.y);
             float  edge = lerp(0.86, 0.60, gWet.y * wet);
             float  damp = smoothstep(edge - 0.055, edge, n) * level;
-            float  pud  = smoothstep(edge - 0.012, edge + 0.035, n) * level * wet;
+            float  pud  = smoothstep(edge - 0.03, edge + 0.07, n) * level * wet;
             keep *= (1.0 - (0.22 + 0.12 * n) * wet) * (1.0 - 0.17 * damp * wet) * (1.0 - 0.18 * pud);
             // A rough film over all of it, the grain of the ground in its shine; still water in the hollows, but for the rain.
             float  near = 1.0 - smoothstep(18.0, 45.0, len);
             float2 e = float2(0.004, 0.0);
-            float  g0 = tex2Dlod(sNoise, float4(pp * 47.0, 0, 0)).r;
-            float2 grain = float2(tex2Dlod(sNoise, float4(pp * 47.0 + e.xy, 0, 0)).r, tex2Dlod(sNoise, float4(pp * 47.0 + e.yx, 0, 0)).r) - g0;
+            float  lodG = max(lod0 + 5.55, 0.0);
+            float  g0 = tex2Dlod(sNoise, float4(pp * 47.0, 0, lodG)).r;
+            float2 grain = float2(tex2Dlod(sNoise, float4(pp * 47.0 + e.xy, 0, lodG)).r, tex2Dlod(sNoise, float4(pp * 47.0 + e.yx, 0, lodG)).r) - g0;
             float2 slope = grain * (2.2 * near * (1.0 - pud));
             [branch] if (gDbg.y > 0.01 && pud > 0.01 && near > 0.0)
             {
@@ -195,8 +218,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             float3 v  = -dir;
             float  nv = saturate(dot(nn, v));
             float  fr = lerp(0.03 + 0.45 * pow(1.0 - nv, 5.0), 0.07 + 0.93 * pow(1.0 - nv, 4.0), pud);
-            float  power = lerp(46.0, 420.0, pud);
-            float  gain  = lerp(0.35, 1.6, pud) * wet * gWet.z;
+            float  power = lerp(30.0, 90.0, pud);   // wide and soft (2026-12-28, the owner: distracting as the camera moves)
+            float  gain  = lerp(0.30, 0.65, pud) * wet * gWet.z * (1.0 - 0.85 * steps);
             float3 sum = 0.0;
             [loop] for (int i = 0; i < 8; ++i)
             {
@@ -231,10 +254,19 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
                     was = t;
                     t *= 1.42;
                 }
-                float2 rim = saturate((0.5 - abs(at2 - 0.5)) * 10.0);
-                mir = lerp(mir, tex2Dlod(sScene, float4(at2, 0, 0)).rgb, found * rim.x * rim.y);
+                float2 rim = saturate((0.5 - abs(at2 - 0.5)) * 5.0);
+                // Not a mirror but rough wet ground (2026-12-28): the further what it shows, the more it is spread out, most
+                // up and down, and the fainter it gets.
+                float2 br = float2(0.0022, 0.0050) * (0.5 + 6.0 * t / (t + len));
+                float3 seen = 0.0;
+                [unroll] for (int q = 0; q < 8; ++q)
+                {
+                    float ang = q * 2.399963;
+                    seen += tex2Dlod(sScene, float4(saturate(at2 + float2(cos(ang), sin(ang)) * sqrt((q + 0.5) / 8.0) * br), 0, 0)).rgb;
+                }
+                mir = lerp(mir, seen * 0.125, found * rim.x * rim.y * (1.0 - smoothstep(6.0, 40.0, t)));
             }
-            float m = fr * lerp(0.30, 0.95, pud) * wet;
+            float m = fr * lerp(0.30, 0.60, pud) * wet * (1.0 - 0.7 * steps);
             keep *= 1.0 - m * pud;
             add = sum * gain * (0.25 + 2.0 * fr) + mir * m;
         }
@@ -360,36 +392,55 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         return true;
     }
 
-    // The roofs round the camera, 48 cells a frame at most: a cell of the texture stands for the world's cells 128 yards
-    // apart, and one that holds another place's roof is read again.
+    // The roofs round the camera, from it outwards: a cell of the texture stands for the world's cells 256 yards apart, and
+    // one that holds another place's roof is read again. In the texture's own order the ground round you had no puddles for
+    // seconds after a login or a teleport, with a straight edge where the read cells ended (2026-12-28).
     bool Roofs(IDirect3DDevice9* dev, const float cam[3])
     {
         auto* d = dev->lpVtbl;
         if (!g_roof)
         {
-            if (FAILED(d->CreateTexture(dev, kRoof, kRoof, 1, 0, D3DFMT_G32R32F, D3DPOOL_MANAGED, &g_roof, nullptr)))
+            if (FAILED(d->CreateTexture(dev, kRoof, kRoof, 1, 0, D3DFMT_A32B32G32R32F, D3DPOOL_MANAGED, &g_roof, nullptr)))
                 return false;
             g_cellsNew = true;
         }
-        if (g_cellsNew || fabsf(cam[2] - g_roofRef) > 2000.0f)
+        const bool fresh = g_cellsNew || fabsf(cam[2] - g_roofRef) > 2000.0f;
+        if (fresh)
         {
             D3DLOCKED_RECT r;
             if (FAILED(g_roof->lpVtbl->LockRect(g_roof, 0, &r, nullptr, 0)))
                 return false;
             for (int y = 0; y < kRoof; ++y)
-                std::fill_n(reinterpret_cast<float*>(static_cast<char*>(r.pBits) + y * r.Pitch), kRoof * 2, -1e4f);
+                std::fill_n(reinterpret_cast<float*>(static_cast<char*>(r.pBits) + y * r.Pitch), kRoof * 4, -1e4f);
             g_roof->lpVtbl->UnlockRect(g_roof, 0);
             std::fill_n(g_cell, kRoof * kRoof, -1LL);
             g_cellsNew = false;
             g_roofRef = floorf(cam[2]);
         }
         const int cx = static_cast<int>(floorf(cam[0] / kRoofCell)), cy = static_cast<int>(floorf(cam[1] / kRoofCell));
-        int done = 0;
-        for (int n = 0; n < 2048 && done < 48; ++n)
+        static std::vector<int> order;   // the cells' places from the camera's, the nearest first
+        if (order.empty())
         {
-            const int k = g_scan;
+            order.resize(kRoof * kRoof);
+            for (int i = 0; i < kRoof * kRoof; ++i)
+                order[i] = i;
+            const auto far2 = [](int i) { const int a = i % kRoof - kRoof / 2, b = i / kRoof - kRoof / 2; return a * a + b * b; };
+            std::sort(order.begin(), order.end(), [&](int a, int b) { return far2(a) < far2(b); });
+        }
+        static int lastX = 0, lastY = 0;
+        if (fresh || abs(cx - lastX) > 8 || abs(cy - lastY) > 8)
+            g_scan = 0;   // another place: the ground at your feet first
+        lastX = cx;
+        lastY = cy;
+        int done = 0;
+        // 40 yards round you hold 1,257 cells: read in 20 frames, the rest in some seconds.
+        for (int n = 0; n < 2048 && done < (g_scan < 1300 ? 64 : 24); ++n)
+        {
+            const int o = order[g_scan];
             g_scan = (g_scan + 1) % (kRoof * kRoof);
-            const int tx = k % kRoof, ty = k / kRoof;
+            const int tx = (((cx + o % kRoof - kRoof / 2) % kRoof) + kRoof) % kRoof;
+            const int ty = (((cy + o / kRoof - kRoof / 2) % kRoof) + kRoof) % kRoof;
+            const int k = ty * kRoof + tx;
             // The world's cell nearest the camera that falls on this texel.
             const int wx = cx + (((tx - cx) % kRoof + kRoof + kRoof / 2) % kRoof) - kRoof / 2;
             const int wy = cy + (((ty - cy) % kRoof + kRoof + kRoof / 2) % kRoof) - kRoof / 2;
@@ -401,7 +452,26 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             const bool has = MapFloorHeight(x, y, 1e5f, roof);
             // A floor that lies on the ground is no roof.
             const bool land = MapGroundHeight(x, y, ground);
-            const float v[2] = { has && !(land && roof - ground < 2.5f) ? roof - g_roofRef : -1e4f, land ? ground - g_roofRef : -1e4f };
+            const bool over = has && !(land && roof - ground < 2.5f);
+            if (land && has && !over && roof > ground)
+                ground = roof;   // a street, a floor or steps laid on the ground: what is walked on
+            // How level each is, from the heights a yard to each side: steps and steep slopes hold no puddles.
+            float lo[2] = { roof, ground }, hi[2] = { roof, ground };
+            for (int i = 0; i < 4; ++i)
+            {
+                const float sx = x + (i == 0 ? 1.0f : i == 1 ? -1.0f : 0.0f), sy = y + (i == 2 ? 1.0f : i == 3 ? -1.0f : 0.0f);
+                float f = 0.0f, g = 0.0f;
+                const bool hf = MapFloorHeight(sx, sy, 1e5f, f), hg = MapGroundHeight(sx, sy, g);
+                if (over && hf) { lo[0] = (std::min)(lo[0], f); hi[0] = (std::max)(hi[0], f); }
+                if (hg)
+                {
+                    if (hf && f > g && f - g < 2.5f) g = f;
+                    lo[1] = (std::min)(lo[1], g); hi[1] = (std::max)(hi[1], g);
+                }
+            }
+            const auto flat = [](float d) { const float t = (std::min)((std::max)((d - 0.4f) / 0.4f, 0.0f), 1.0f); return 1.0f - t * t * (3.0f - 2.0f * t); };
+            const float v[4] = { over ? roof - g_roofRef : -1e4f, land ? ground - g_roofRef : -1e4f, over ? flat(hi[0] - lo[0]) : 0.0f,
+                                 land ? flat(hi[1] - lo[1]) : 0.0f };
             const RECT one = { tx, ty, tx + 1, ty + 1 };
             D3DLOCKED_RECT r;
             if (SUCCEEDED(g_roof->lpVtbl->LockRect(g_roof, 0, &r, &one, 0)))
@@ -571,6 +641,10 @@ bool LandDraw(IDirect3DDevice9* dev)
         pc[79] = static_cast<float>(fmod(now * 1.1, 512.0));
         pc[72] = wet; pc[73] = mirror ? s.puddles : 0.0f; pc[74] = s.wetLights; pc[75] = BodyMaskTexture() ? 1.0f : 0.0f;
         constexpr double kSize = 46.0;   // yards the puddles' noise covers
+        D3DSURFACE_DESC nd = {};
+        if (cover.noise)
+            cover.noise->lpVtbl->GetLevelDesc(cover.noise, 0, &nd);
+        pc[70] = static_cast<float>(2.0 / (fabs(proj.m[1][1]) * td.Height + 1e-6) * nd.Width / kSize);
         pc[76] = static_cast<float>(Frac(cam[0] / kSize));
         pc[77] = static_cast<float>(Frac(cam[1] / kSize));
         pc[78] = static_cast<float>(1.0 / kSize);

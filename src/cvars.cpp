@@ -160,7 +160,7 @@ namespace
                 kHotkeys, kWaterSunset, kFogToward, kFogHorizon, kFoliageRadius, kFoliageEdge, kFoliageSlack, kFoliageUnits,
                 kCloudCover, kCloudShapes, kCloudSoftness, kCloudBillows, kCloudClearing,
                 kCloudSpeed, kCloudTransition, kCloudScale, kCloudLayerSoftness, kCloudCutoutWidth, kCloudShapeSize, kCloudReshape, kCloudPuffiness, kCloudShapesOn,
-                kJumpRipple, kGameGlow, kWetSandReach, kZoneSaturation, kRiseFrom, kHighest,
+                kJumpRipple, kGameGlow, kWetSandReach, kZoneSaturation, kRiseFrom, kHighest, kLowest,
                 kVolumeSteps, kVolumeDownscale, kLampMaxLights, kLampMaxDist, kShadowRange, kShadowMidRange, kShadowMinTriangles, kShadowFarEvery, kRaysPasses,
                 kVolumeBlur, kVolumeOcclusion, kVolumeSmooth, kVolumeLeafShade,
                 kShadowMidEvery, kShadowTerrainLeaves, kShadowHorizonDepth,
@@ -365,6 +365,8 @@ namespace
         // Low Sun From (2026-10-14) and Highest Sun (2026-10-15): [sunshadows] riseFrom and highest, in degrees.
         "comfyShadowRiseFrom",
         "comfyShadowHighest",
+        // Lowest Sun (2026-12-28): [sunshadows] lowest, in degrees.
+        "comfyShadowLowest",
         // Extended Performance & Optimization Knobs
         "comfyVolumeSteps",
         "comfyVolumeDownscale",
@@ -768,6 +770,7 @@ namespace
         case kZoneSaturation: snprintf(out, cap, "%.0f", s.water.zoneSaturation * 100.0f); break;   // percent
         case kRiseFrom:       snprintf(out, cap, "%.0f", s.sunShadows.riseFrom); break;   // degrees
         case kHighest:        snprintf(out, cap, "%.0f", s.sunShadows.highest); break;  // degrees
+        case kLowest:         snprintf(out, cap, "%.0f", s.sunShadows.lowest); break;   // degrees
         case kHeadlights:     snprintf(out, cap, "%d", s.headlight.enabled ? 1 : 0); break;
         case kHeadStrength:   snprintf(out, cap, "%.0f", s.headlight.strength * 100.0f); break;   // percent
         case kHeadAir:        snprintf(out, cap, "%.0f", s.headlight.air * 100.0f); break;        // percent
@@ -1059,6 +1062,7 @@ namespace
         if (c[kZoneSaturation].seen)  s.water.zoneSaturation = Clamp(c[kZoneSaturation].value * 0.01f, 0.0f, 3.0f);
         if (c[kRiseFrom].seen)        s.sunShadows.riseFrom = Clamp(c[kRiseFrom].value, 0.0f, 60.0f);
         if (c[kHighest].seen)         s.sunShadows.highest = Clamp(c[kHighest].value, 10.0f, 89.0f);
+        if (c[kLowest].seen)          s.sunShadows.lowest = Clamp(c[kLowest].value, 0.0f, 60.0f);
         if (c[kHeadlights].seen)      s.headlight.enabled = c[kHeadlights].value != 0.0f;
         if (c[kHeadStrength].seen)    s.headlight.strength = Clamp(c[kHeadStrength].value * 0.01f, 0.0f, 3.0f);
         if (c[kHeadAir].seen)         s.headlight.air = Clamp(c[kHeadAir].value * 0.01f, 0.0f, 3.0f);

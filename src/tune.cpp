@@ -123,6 +123,7 @@ namespace
 #undef NATURE_TUNE
         { "sunShadows.riseFrom", "Low Sun From" },
         { "sunShadows.highest",  "Highest Sun" },
+        { "sunShadows.lowest",   "Lowest Sun" },
         { "headlight.enabled",   "Headlights" },
         { "headlight.strength",  "Headlight Strength" },
         { "headlight.air",       "Headlight Beam" },

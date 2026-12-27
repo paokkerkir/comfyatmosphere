@@ -90,6 +90,14 @@ namespace
         "mul r11.z, r10.z, r9.x\n"
         "mul r11.z, r11.z, C3.w\n"
         "mad r0.xyz, r11.z, C0, r0\n"
+        // How far out from the stem, squared, 0 at it to 1: what is near the trunk or the root stays put, and only the
+        // leaves further out give way (2026-12-28, the owner: the whole bush moved, its root too).
+        "sub r9.yzw, r0.xxyz, r8.xxyz\n"
+        "dp3 r11.x, r9.yzww, C0\n"
+        "mad r11.yzw, -r11.x, C0.xxyz, r9\n"
+        "dp3 r11.w, r11.yzww, r11.yzww\n"
+        "mul r11.w, r11.w, C2.w\n"
+        "min r11.w, r11.w, -C4.y\n"
         "sub r8.xyz, r0, C8\n"          // the leaves near the player, out of the way: from the player to the point
         "dp3 r8.w, r8, r8\n"
         "mul r8.w, r8.w, C8.w\n"        // over the reach, squared
@@ -97,6 +105,7 @@ namespace
         "max r8.w, r8.w, C4.w\n"
         "mul r8.w, r8.w, C3.z\n"
         "mul r8.w, r8.w, r9.x\n"
+        "mul r8.w, r8.w, r11.w\n"
         "mad r0.xyz, r8.w, r8, r0\n";
 
     size_t InstrWords(DWORD t)
@@ -227,6 +236,7 @@ namespace
         way(g_dir[0] * amp, g_dir[1] * amp, 0.0f, c + 4);
         c[7] = 0.7f;
         way(-g_dir[1] * amp * 0.45f, g_dir[0] * amp * 0.45f, 0.0f, c + 8);
+        c[11] = bush ? 1.0f / (0.8f * 0.8f) : 1.0f / (1.8f * 1.8f);   // 1 / how far out the leaves give way in full, squared
         c[12] = bush ? 1.5f : 2.0f; c[13] = 0.5f;
         c[14] = 0.0f;
         c[15] = leaves ? (bush ? 0.018f : 0.035f) * (std::min)(wind * f.flutter, 2.5f) : 0.0f;
@@ -570,7 +580,16 @@ bool FoliageBegin(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, INT base, U
     if (it == g_kinds.end() || g_last > it->second.until)
     {
         float pos[3];
-        int k = ShadowDrawPosition(dev, pos) ? MapFoliageAt(pos, 1.5f) : -1;
+        // Never a player or a creature (2026-12-28, the owner: a character beside a bush had a swollen head): their hair and
+        // cloaks are cut out like leaves, stood within 1.5 yards of the bush, and were bent and painted as its leaves.
+        const bool unit = ShadowIsUnitModel(vb, vs, stride);
+        const bool found = !unit && ShadowDrawPosition(dev, pos);
+        float tol = 1.5f;
+        float me[3];
+        // What a character holds is not always known as theirs: this near you a new thing has to stand on the plant's own spot.
+        if (found && ClientPlayer(me) && std::hypot(me[0] - pos[0], me[1] - pos[1]) < 3.0f && !(tex && g_texKinds.count(tex)))
+            tol = 0.5f;
+        int k = unit ? 0 : found ? MapFoliageAt(pos, tol) : -1;
         const bool placed = k >= 0;
         // Nothing is known there: its tile may still be loading, or the camera turned. The place is worked out by the camera of
         // a frame or two ago, and far off that is yards beside the tree: all the trees lost their leaves for a moment as the

@@ -310,6 +310,9 @@ struct SunShadowSettings
     // 6 and 0 degrees.
     float riseFrom   = 3.0f;      // degrees: the real light's height below which the shadows' light climbs, over the
                                   // next 12 degrees down (Low Sun From)
+    float lowest     = 25.0f;     // degrees: the lowest the shadows' light stands (Lowest Sun, 2026-12-28, the owner). The
+                                  // moon stands 5 to 8 degrees up for much of the night: a character's shadow was 15
+                                  // to 25 yards long, and a ship's crossed the bay. At 25 a shadow is twice the height
     float highest    = 65.0f;     // degrees: the highest the shadows' light stands, at noon and at the end of
                                   // the climb (Highest Sun, 2026-10-15; the owner's 65 since 2026-10-16, 80
                                   // before). The sun reaches 85 at noon, where a character's shadow is a dot
