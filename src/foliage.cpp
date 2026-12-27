@@ -5,9 +5,12 @@
 //
 // The sway: every one of the client's model shaders ends its skinning with the position in r0 and then writes
 // "dp4 oPos.x, c2, r0". Our instructions go in front of that one, in the shader's own code, so all it does besides, its
-// lights, fog and texture coordinates, stays as it was to the bit. They use r8 to r11 (the client's go to r7) and the
-// constants c228 to c235 (the client's go to c223). A point moves by its height over the model's foot: two slow waves
-// that roll over the land, along the wind and across it, a steady lean, and on leaves a quick small flutter.
+// lights, fog and texture coordinates, stays as it was to the bit. They use r8 to r11 (the client's go to r7) and nine
+// of the constants c0 to c30 that this one shader does not read, set before the draw and put back after it. (Until
+// 2026-12-27 they were c228 to c235. The client's bones go up to c255: a character of many bones, or a full batch of
+// trees, overwrote them in the middle of a frame, and trees and characters flew apart into long black triangles.)
+// A point moves by its height over the model's foot: two slow waves that roll over the land, along the wind and across
+// it, a steady lean, on leaves a quick small flutter, and leaves give way to the player (Leaves Give Way).
 //
 // The leaves: a leaf texture seen the first time is copied (one a frame), painted by leafart.cpp on a thread of its own
 // and used from then on in place of the client's.
@@ -42,7 +45,7 @@
 
 namespace
 {
-    constexpr UINT kFirst = 228, kRegs = 8;
+    constexpr int kRegs = 9, kLow = 31;   // our constants, and the client's below its bones
 
     template <typename T> void SafeRelease(T*& p)
     {
@@ -55,38 +58,46 @@ namespace
     // One register of constants an instruction: that is all vs_2_0 reads.
     const char* kSway =
         "vs_2_0\n"
-        "mov r8.x, c31[a0.%c].w\n"      // the model's foot
-        "mov r8.y, c32[a0.%c].w\n"
-        "mov r8.z, c33[a0.%c].w\n"
+        "mov r8.x, c31[a0.@].w\n"      // the model's foot
+        "mov r8.y, c32[a0.@].w\n"
+        "mov r8.z, c33[a0.@].w\n"
         "sub r9.xyz, r0, r8\n"
-        "dp3 r9.x, r9, c228\n"          // the height over it, in the model's measure, 0 to its cap
-        "mul r9.x, r9.x, c228.w\n"
-        "max r9.x, r9.x, c232.w\n"
-        "min r9.x, r9.x, c231.x\n"
-        "mad r9.y, r9.x, c231.z, c231.y\n"
+        "dp3 r9.x, r9, C0\n"          // the height over it, in the model's measure, 0 to its cap
+        "mul r9.x, r9.x, C0.w\n"
+        "max r9.x, r9.x, C4.w\n"
+        "min r9.x, r9.x, C3.x\n"
+        "mad r9.y, r9.x, C3.y, C3.y\n"
         "mul r9.y, r9.y, r9.x\n"        // the weight: slow at the foot, more with height
-        "dp3 r10.x, r8, c233\n"         // where the two waves stand at this model, and the flutter at this point
-        "add r10.x, r10.x, c233.w\n"
-        "dp3 r10.y, r8, c234\n"
-        "add r10.y, r10.y, c234.w\n"
-        "dp3 r10.z, r0, c235\n"
-        "add r10.z, r10.z, c235.w\n"
-        "mov r10.w, c232.w\n"
+        "dp3 r10.x, r8, C5\n"         // where the two waves stand at this model, and the flutter at this point
+        "add r10.x, r10.x, C5.w\n"
+        "dp3 r10.y, r8, C6\n"
+        "add r10.y, r10.y, C6.w\n"
+        "dp3 r10.z, r0, C7\n"
+        "add r10.z, r10.z, C7.w\n"
+        "mov r10.w, C4.w\n"
         "frc r10, r10\n"                // a round a wave: a triangle, then its corners eased
-        "mad r10, r10, c232.x, c232.y\n"
+        "mad r10, r10, C4.x, C4.y\n"
         "abs r10, r10\n"
-        "mad r11, r10, -c232.x, c232.z\n"
+        "mad r11, r10, -C4.x, C4.z\n"
         "mul r10, r10, r10\n"
         "mul r10, r10, r11\n"
-        "mad r10, r10, c232.x, c232.y\n"
-        "add r11.x, r10.x, c229.w\n"    // the lean
+        "mad r10, r10, C4.x, C4.y\n"
+        "add r11.x, r10.x, C1.w\n"    // the lean
         "mul r11.x, r11.x, r9.y\n"
-        "mad r0.xyz, r11.x, c229, r0\n"
+        "mad r0.xyz, r11.x, C1, r0\n"
         "mul r11.y, r10.y, r9.y\n"
-        "mad r0.xyz, r11.y, c230, r0\n"
+        "mad r0.xyz, r11.y, C2, r0\n"
         "mul r11.z, r10.z, r9.x\n"
-        "mul r11.z, r11.z, c231.w\n"
-        "mad r0.xyz, r11.z, c228, r0\n";
+        "mul r11.z, r11.z, C3.w\n"
+        "mad r0.xyz, r11.z, C0, r0\n"
+        "sub r8.xyz, r0, C8\n"          // the leaves near the player, out of the way: from the player to the point
+        "dp3 r8.w, r8, r8\n"
+        "mul r8.w, r8.w, C8.w\n"        // over the reach, squared
+        "add r8.w, -r8.w, -C4.y\n"
+        "max r8.w, r8.w, C4.w\n"
+        "mul r8.w, r8.w, C3.z\n"
+        "mul r8.w, r8.w, r9.x\n"
+        "mad r0.xyz, r8.w, r8, r0\n";
 
     size_t InstrWords(DWORD t)
     {
@@ -97,15 +108,18 @@ namespace
     }
     unsigned RegType(DWORD p) { return ((p >> 28) & 7) | ((p >> 8) & 0x18); }
 
-    const std::vector<DWORD>& SwayCode(int component)
+    std::vector<DWORD> SwayCode(int component, const uint8_t regs[kRegs])
     {
-        static std::vector<DWORD> code[4];
-        std::vector<DWORD>& c = code[component & 3];
-        if (!c.empty())
-            return c;
-        const char x = "xyzw"[component & 3];
-        char text[2048];
-        snprintf(text, sizeof(text), kSway, x, x, x);
+        std::vector<DWORD> c;
+        std::string src;
+        for (const char* p = kSway; *p; ++p)
+            if (*p == '@')
+                src += "xyzw"[component & 3];
+            else if (*p == 'C')
+                src += "c" + std::to_string(regs[*++p - '0']);
+            else
+                src += *p;
+        const char* text = src.c_str();
         const auto as = reinterpret_cast<PFN_D3DAssemble>(CompilerProc("D3DAssemble"));
         OgBlob* blob = nullptr;
         OgBlob* errs = nullptr;
@@ -126,7 +140,11 @@ namespace
     }
 
     // ------------------------------------------------------------------ the draws
-    struct Shader { IDirect3DVertexShader9* ours = nullptr; };   // null: it has no place for the sway
+    struct Shader
+    {
+        IDirect3DVertexShader9* ours = nullptr;   // null: it has no place for the sway
+        uint8_t regs[kRegs] = {}, lo = 0, hi = 0;
+    };
     std::unordered_map<IDirect3DVertexShader9*, Shader> g_shaders;
 
     struct Key
@@ -148,9 +166,12 @@ namespace
     struct Kind { int kind; double until; };   // 0 not foliage, else as MapFoliageAt
     std::unordered_map<Key, Kind, KeyHash> g_kinds;
 
-    float    g_c2[16] = {};       // the client's c2 to c5
+    float    g_low[kLow * 4] = {};   // the client's c0 to c30, put back after each of our draws
+    bool     g_lowKnown = false;
     bool     g_projOnly = false, g_c2New = true;
-    int      g_set = -1;          // which constants are in: the kind, leaves or not, which space; -1 none this frame
+    int      g_set = -1;          // which constants g_vals holds: the kind, leaves or not, which space; -1 none this frame
+    float    g_vals[kRegs * 4] = {};
+    const Shader* g_in = nullptr; // whose constants are in now
     double   g_phase[3] = {}, g_last = 0.0;
     float    g_dir[2] = { 1.0f, 0.0f }, g_force = 1.0f;
     unsigned g_drawn = 0, g_drawnLast = 0, g_painted = 0;
@@ -167,7 +188,18 @@ namespace
                zero(c[13]) && zero(c[15]) && fabsf(c[14] - 1.0f) < e;
     }
 
-    void SetConstants(IDirect3DDevice9* dev, int kind, bool leaves, FoliageSetConst set)
+    // The shader's block of registers, with ours in it or, to put back, without.
+    void Upload(IDirect3DDevice9* dev, const Shader& s, bool ours, FoliageSetConst set)
+    {
+        float v[kLow * 4];
+        memcpy(v, g_low + s.lo * 4, (s.hi - s.lo + 1) * 16);
+        if (ours)
+            for (int i = 0; i < kRegs; ++i)
+                memcpy(v + (s.regs[i] - s.lo) * 4, g_vals + i * 4, 16);
+        set(dev, s.lo, v, s.hi - s.lo + 1u);
+    }
+
+    void WorkOut(int kind, bool leaves)
     {
         const int want = kind | (leaves ? 16 : 0) | (g_projOnly ? 32 : 0);
         if (want == g_set)
@@ -184,16 +216,29 @@ namespace
         };
         // A bush is a low tree: its own measure of height, and it gives more for it.
         const bool  bush = kind == 2 || kind == 4;
-        const float force = (std::min)(g_force, 2.2f) * g_cfg.foliage.sway;
-        const float amp = (bush ? 0.11f : 0.17f) * force;
-        float c[kRegs * 4] = {};
+        const FoliageSettings& f = g_cfg.foliage;
+        const float wind = (std::min)(g_force, 3.0f);
+        const float amp = (bush ? 0.11f * f.bushSway : 0.17f * f.sway) * wind;
+        float* c = g_vals;
+        memset(c, 0, sizeof(g_vals));
         way(0.0f, 0.0f, 1.0f, c);
         c[3] = bush ? 1.0f / 2.0f : 1.0f / 8.0f;
         way(g_dir[0] * amp, g_dir[1] * amp, 0.0f, c + 4);
         c[7] = 0.7f;
         way(-g_dir[1] * amp * 0.45f, g_dir[0] * amp * 0.45f, 0.0f, c + 8);
-        c[12] = bush ? 1.5f : 2.0f; c[13] = 0.45f; c[14] = 0.55f;
-        c[15] = leaves ? (bush ? 0.018f : 0.035f) * (std::min)(force, 1.6f) : 0.0f;
+        c[12] = bush ? 1.5f : 2.0f; c[13] = 0.5f;
+        c[14] = 0.0f;
+        c[15] = leaves ? (bush ? 0.018f : 0.035f) * (std::min)(wind * f.flutter, 2.5f) : 0.0f;
+        // The player: a ball a yard over the feet. Bark stays where it is.
+        float pl[3];
+        bool onShip = false;
+        if (leaves && f.contact > 0.0f && ClientCamera(cam) && ClientPlayer(pl, &onShip) && !onShip)
+        {
+            constexpr float kReach = 1.9f;
+            way(pl[0] - cam[0], pl[1] - cam[1], pl[2] + 1.0f - cam[2], c + 32);
+            c[35] = 1.0f / (kReach * kReach);
+            c[14] = (bush ? 0.75f : 1.6f) * f.contact;   // a tree's own measure of height is small this low
+        }
         c[16] = 2.0f; c[17] = -1.0f; c[18] = 3.0f; c[19] = 0.0f;
         // The waves lie fixed on the land. The wind turns, and with it only the way things bend: waves that turned too
         // would race past, this far from the map's middle.
@@ -206,31 +251,31 @@ namespace
                               static_cast<double>(w[2]) * cam[2] - g_phase[i];
             c[23 + i * 4] = static_cast<float>(at - floor(at));
         }
-        set(dev, kFirst, c, kRegs);
     }
 
-    IDirect3DVertexShader9* Swaying(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs)
+    const Shader& Swaying(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs)
     {
         const auto it = g_shaders.find(vs);
         if (it != g_shaders.end())
-            return it->second.ours;
+            return it->second;
         Shader s;
         UINT size = 0;
         std::vector<DWORD> code, ours;
         if (SUCCEEDED(vs->lpVtbl->GetFunction(vs, nullptr, &size)) && size >= 8)
         {
             code.resize(size / 4);
-            if (SUCCEEDED(vs->lpVtbl->GetFunction(vs, code.data(), &size)) && FoliageSplice(code.data(), code.size(), ours) &&
+            if (SUCCEEDED(vs->lpVtbl->GetFunction(vs, code.data(), &size)) && FoliageSplice(code.data(), code.size(), ours, s.regs) &&
                 FAILED(dev->lpVtbl->CreateVertexShader(dev, ours.data(), &s.ours)))
                 s.ours = nullptr;
         }
-        Log("foliage: model shader %p, %u bytes: %s", vs, size, s.ours ? "sways" : "left as it is");
-        g_shaders[vs] = s;
-        return s.ours;
+        s.lo = *std::min_element(s.regs, s.regs + kRegs);
+        s.hi = *std::max_element(s.regs, s.regs + kRegs);
+        Log("foliage: model shader %p, %u bytes: %s (c%u to c%u)", vs, size, s.ours ? "sways" : "left as it is", s.lo, s.hi);
+        return g_shaders[vs] = s;
     }
 
     // ------------------------------------------------------------------ the leaves
-    constexpr size_t kMaxLeaves = 96;   // textures held, 0.35 MB each at 512 x 512
+    constexpr size_t kMaxLeaves = 128;   // textures held, 0.35 MB each at 512 x 512
     struct Leaf
     {
         enum State { kAsked, kPainting, kReady, kRefused } state = kAsked;
@@ -293,7 +338,7 @@ namespace
 
     void Worker()
     {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         Shop& s = TheShop();
         for (;;)
         {
@@ -419,10 +464,50 @@ namespace
     }
 }
 
-bool FoliageSplice(const DWORD* code, size_t words, std::vector<DWORD>& out)
+bool FoliageSplice(const DWORD* code, size_t words, std::vector<DWORD>& out, uint8_t regs[9])
 {
     out.clear();
     if (words < 4 || code[0] != 0xFFFE0200)
+        return false;
+    // The constants below the bones it reads or defines. One read through the address register from there: no place.
+    bool used[kLow] = {};
+    for (size_t i = 1; i < words && code[i] != 0xFFFF; i += InstrWords(code[i]))
+    {
+        const DWORD  op = code[i] & 0xFFFF;
+        const size_t n = InstrWords(code[i]);
+        if (i + n > words)
+            return false;
+        if (op == 0xFFFE || op == 31)
+            continue;
+        const size_t end = op == 81 ? 2 : n;   // def: its register, then plain numbers
+        for (size_t k = i + 1; k < i + end; ++k)
+            if ((code[k] & 0x80000000) && RegType(code[k]) == 2)
+            {
+                if ((code[k] & 0x7FF) < kLow)
+                {
+                    if (op != 81 && (code[k] & 0x2000))
+                        return false;
+                    used[code[k] & 0x7FF] = true;
+                }
+                k += op != 81 && (code[k] & 0x2000) ? 1 : 0;   // its address register's token
+            }
+    }
+    // Nine free ones in as short a stretch as there is.
+    int best = kLow + 1;
+    for (int from = 0; from < kLow; ++from)
+    {
+        uint8_t r[kRegs];
+        int have = 0;
+        for (int c = from; c < kLow && have < kRegs; ++c)
+            if (!used[c])
+                r[have++] = static_cast<uint8_t>(c);
+        if (have == kRegs && r[kRegs - 1] - r[0] < best)
+        {
+            best = r[kRegs - 1] - r[0];
+            memcpy(regs, r, kRegs);
+        }
+    }
+    if (best > kLow)
         return false;
     int component = -1;
     for (size_t i = 1; i < words && code[i] != 0xFFFF; i += InstrWords(code[i]))
@@ -444,7 +529,7 @@ bool FoliageSplice(const DWORD* code, size_t words, std::vector<DWORD>& out)
             const bool c2 = RegType(code[i + 2]) == 2 && (code[i + 2] & 0x7FF) == 2;
             if (component < 0 || !r0 || !c2)
                 return false;
-            const std::vector<DWORD>& sway = SwayCode(component);
+            const std::vector<DWORD> sway = SwayCode(component, regs);
             if (sway.empty())
                 return false;
             out.assign(code, code + i);
@@ -458,12 +543,10 @@ bool FoliageSplice(const DWORD* code, size_t words, std::vector<DWORD>& out)
 
 void FoliageConstants(UINT reg, const float* data, UINT count)
 {
-    if (reg > 5 || reg + count <= 2 || !data)
+    if (reg >= kLow || !data)
         return;
-    for (UINT i = 0; i < count; ++i)
-        if (reg + i >= 2 && reg + i <= 5)
-            memcpy(g_c2 + (reg + i - 2) * 4, data + i * 4, 16);
-    g_c2New = true;
+    memcpy(g_low + reg * 4, data, (std::min)(count, kLow - reg) * 16);
+    g_c2New = g_c2New || (reg <= 5 && reg + count > 2);
 }
 
 bool FoliageBegin(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, INT base, UINT start, UINT prims, FoliageSetVS setVS,
@@ -508,26 +591,40 @@ bool FoliageBegin(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, INT base, U
             dev->lpVtbl->SetTexture(dev, 0, reinterpret_cast<IDirect3DBaseTexture9*>(ours));
         }
     g_vsIn = false;
-    if (s.enabled && s.sway > 0.0f)
-        if (IDirect3DVertexShader9* ours = Swaying(dev, vs))
+    const bool bush = kind == 2 || kind == 4;
+    if (s.enabled && ((bush ? s.bushSway : s.sway) > 0.0f || (test && (s.flutter > 0.0f || s.contact > 0.0f))))
+    {
+        const Shader& mine = Swaying(dev, vs);
+        if (mine.ours)
         {
+            if (!g_lowKnown)
+            {
+                dev->lpVtbl->GetVertexShaderConstantF(dev, 0, g_low, kLow);
+                g_lowKnown = g_c2New = true;
+            }
             if (g_c2New)
             {
-                g_projOnly = ProjectionAlone(g_c2);
+                g_projOnly = ProjectionAlone(g_low + 8);
                 g_c2New = false;
             }
-            SetConstants(dev, kind, test != 0, setConst);
-            setVS(dev, ours);
+            WorkOut(kind, test != 0);
+            Upload(dev, mine, true, setConst);
+            g_in = &mine;
+            setVS(dev, mine.ours);
             g_vsIn = true;
             ++g_drawn;
         }
+    }
     return g_vsIn || g_oldTex;
 }
 
-void FoliageEnd(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, FoliageSetVS setVS)
+void FoliageEnd(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, FoliageSetVS setVS, FoliageSetConst setConst)
 {
     if (g_vsIn)
+    {
         setVS(dev, vs);
+        Upload(dev, *g_in, false, setConst);
+    }
     if (g_oldTex)
     {
         dev->lpVtbl->SetTexture(dev, 0, g_oldTex);
@@ -543,7 +640,7 @@ void FoliageFrameEnd(IDirect3DDevice9* dev)
     const double now = Now();
     const double dt = g_last > 0.0 ? (std::min)((std::max)(now - g_last, 0.0), 0.1) : 0.0;
     g_last = now;
-    g_set = -1;   // the constants are the frame's: our other passes may have used the registers
+    g_set = -1;   // worked out anew each frame
     g_drawnLast = g_drawn;
     g_drawn = 0;
     if (!s.enabled && !s.leaves && g_leaves.empty())
@@ -554,7 +651,7 @@ void FoliageFrameEnd(IDirect3DDevice9* dev)
         g_dir[1] = sinf(g_cfg.clouds.windDeg * 0.0174532925f);
         g_force = 0.8f;
     }
-    const double pace = 0.7 + 0.3 * g_force;
+    const double pace = 0.45 + 0.55 * (std::min)(g_force, 3.0f);   // a stronger wind is a quicker one
     g_phase[0] += dt * pace / 4.6;
     g_phase[1] += dt * pace / 6.1;
     g_phase[2] += dt * pace / 1.1;
@@ -622,7 +719,7 @@ void FoliageFrameEnd(IDirect3DDevice9* dev)
         }
         return;
     }
-    // The client let go of one, or it was not seen for two minutes: gone. One looked at a second.
+    // The client let go of one, or it was not seen for ten minutes: gone. One looked at a second.
     static double next = 0.0;
     if (now < next)
         return;
@@ -632,7 +729,7 @@ void FoliageFrameEnd(IDirect3DDevice9* dev)
         IDirect3DTexture9* t = it->second.src;
         t->lpVtbl->AddRef(t);
         const bool alone = t->lpVtbl->Release(t) == 1;
-        if (alone || now - it->second.lastUsed > 120.0)
+        if (alone || now - it->second.lastUsed > 600.0)
         {
             DropLeaf(it->second);
             it = g_leaves.erase(it);
@@ -660,6 +757,7 @@ void FoliageReset()
         DropLeaf(kv.second);
     g_leaves.clear();
     g_kinds.clear();
+    g_lowKnown = false;
     g_set = -1;
     g_c2New = true;
 }

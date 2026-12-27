@@ -96,7 +96,7 @@ public:
     void Configure(WindSettings settings) noexcept
     {
         settings.direction = static_cast<WindDirection>(std::min(static_cast<unsigned>(settings.direction), 7u));
-        settings.strength = std::clamp(WindFinite(settings.strength, 1.f), 0.f, 2.f);
+        settings.strength = std::clamp(WindFinite(settings.strength, 1.f), 0.f, 3.f);
         settings.gustAmount = std::clamp(WindFinite(settings.gustAmount, .35f), 0.f, 1.f);
         settings.gustSeconds = std::clamp(WindFinite(settings.gustSeconds, 18.f), 2.f, 120.f);
         settings.directionSeconds = std::clamp(WindFinite(settings.directionSeconds, 120.f), 15.f, 600.f);

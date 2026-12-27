@@ -1283,9 +1283,8 @@ namespace
 
     // The addon's zone editor (2026-12-26). "zonelook": the zone you are in, as
     // "zone-look id deep tint absorb daytint nighttint clarity waves cover thickness brightness speed skytint weather warmth
-    // humidity fog haze saturation name", colours in
-    // hex or none, the rest in percent. "zonelook reset id" goes back to the built-in values, "zonelook id deep ...
-    // saturation" writes what differs to [Zone:id].
+    // humidity fog haze saturation wind name", colours in
+    // hex or none, the rest in percent. "zonelook reset id" goes back to the built-in values, "zonelook id deep ... wind" writes what differs to [Zone:id].
     std::vector<std::string> ZoneLookTune(const char* args, bool& reloaded)
     {
         const int zone = ZoneCurrent();
@@ -1296,18 +1295,18 @@ namespace
             snprintf(t, sizeof(t), "%06X", static_cast<unsigned>(c));
             return c < 0 ? std::string("none") : std::string(t);
         };
-        constexpr int kNumbers = 13, kHues = 5;
+        constexpr int kNumbers = 14, kHues = 5;
         const struct { const char* key; float lo, hi; } kFields[kNumbers] = {
             { "Clarity", 0.1f, 4.0f }, { "Waves", 0.0f, 3.0f }, { "CloudCover", 0.0f, 3.0f },
             { "CloudThickness", 0.0f, 3.0f }, { "CloudBrightness", 0.0f, 4.0f }, { "CloudSpeed", 0.0f, 10.0f },
             { "CloudSkyTint", 0.0f, 2.0f }, { "CloudWeather", 0.05f, 10.0f },
             { "Warmth", 0.0f, 1.0f }, { "Humidity", 0.0f, 1.0f }, { "Fog", 0.0f, 4.0f }, { "Haze", 0.0f, 4.0f },
-            { "Saturation", 0.0f, 2.0f } };
+            { "Saturation", 0.0f, 2.0f }, { "Wind", 0.0f, 3.0f } };
         const char* const kColours[kHues] = { "Deep", "Tint", "Absorb", "DayTint", "NightTint" };
         const ZoneLook z = ZoneLookOf(zone, true);
         const float shown[kNumbers] = { z.clarity, z.waves, z.cloudCover, z.cloudThickness, z.cloudBrightness, z.cloudSpeed,
             z.cloudSkyTint < 0.0f ? g_cfg.clouds.tintMix : z.cloudSkyTint, z.cloudWeather,
-            z.warmth, z.humidity, z.fog, z.haze, z.saturation };
+            z.warmth, z.humidity, z.fog, z.haze, z.saturation, z.wind };
         const std::string shownColour[kHues] = { hex(z.deep), hex(z.tint), hex(z.absorb), hex(z.gradeDay), hex(z.gradeNight) };
         const auto percent = [](float x) { return static_cast<int>(x * 100.0f + 0.5f); };
         if (!*args)
@@ -1326,9 +1325,9 @@ namespace
         if (!reset)
         {
             char c[kHues][8] = {};
-            if (sscanf_s(args, "%d %7s %7s %7s %7s %7s %f %f %f %f %f %f %f %f %f %f %f %f %f", &id, c[0], 8u, c[1], 8u,
+            if (sscanf_s(args, "%d %7s %7s %7s %7s %7s %f %f %f %f %f %f %f %f %f %f %f %f %f %f", &id, c[0], 8u, c[1], 8u,
                          c[2], 8u, c[3], 8u, c[4], 8u, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8],
-                         &v[9], &v[10], &v[11], &v[12]) != 1 + kHues + kNumbers)
+                         &v[9], &v[10], &v[11], &v[12], &v[13]) != 1 + kHues + kNumbers)
                 return { "Enter a number in every zone field." };
             for (int i = 0; i < kHues; ++i)
             {

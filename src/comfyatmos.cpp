@@ -1510,6 +1510,13 @@ namespace
             ClientFrameEnd();
             return PresentFrame(dev, src, dst, wnd, dirty);
         }
+        // The client sets it once, as it makes the device, which can be before our hook is in (hkSetRenderState).
+        DWORD localViewer = TRUE;
+        if (!g_inPass && SUCCEEDED(dev->lpVtbl->GetRenderState(dev, D3DRS_LOCALVIEWER, &localViewer)) && !localViewer)
+        {
+            Log("shine: the local viewer was off; turned on");
+            g_oSetRS(dev, D3DRS_LOCALVIEWER, TRUE);
+        }
         TimeScanTick();
         TimeApply("Present");
         StartupFrame(g_raysDone || g_raysArmed || g_worldEnded);   // the start-up measurement (2026-10-06)
@@ -1771,6 +1778,17 @@ namespace
             return g_oSetRS(dev, st, value);
         switch (st)
         {
+        // The shine on lit ground, for the eye where it is (2026-12-27, the owner: the moonlight on the land moved as the
+        // camera turned). Without it Direct3D takes the way the camera faces for every point's way to the eye.
+        case D3DRS_LOCALVIEWER:
+        {
+            static int seen = -1;
+            if (seen != static_cast<int>(value))
+                Log("shine: the client sets the local viewer %s", (seen = static_cast<int>(value)) ? "on" : "off; it is kept on");
+            value = TRUE;
+            break;
+        }
+
         case D3DRS_FOGSTART:
             g_fog.start = value; g_fog.haveStart = true;
             break;
@@ -3851,7 +3869,7 @@ namespace
             if (FoliageBegin(dev, vs, bvi, si, pc, g_oSetVS, g_oSetVSConstF))
             {
                 const HRESULT hr = FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
-                FoliageEnd(dev, vs, g_oSetVS);
+                FoliageEnd(dev, vs, g_oSetVS, g_oSetVSConstF);
                 return hr;
             }
         }

@@ -19,6 +19,7 @@ struct ZoneLook
     float       warmth = 0.5f, humidity = 0.5f, fog = 1.0f, haze = 1.0f;   // climate.cpp
     int         gradeDay = -1, gradeNight = -1;          // the world's tint, 0x80 a channel changes nothing
     float       saturation = 1.0f;
+    float       wind = 1.0f;                             // times Wind Strength
     std::string preset;                                  // the INI's [Preset:...] it takes part in, or empty
 };
 

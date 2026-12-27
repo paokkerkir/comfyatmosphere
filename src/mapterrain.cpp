@@ -144,6 +144,8 @@ namespace
         float                  dMinZ = 0.0f, dMaxZ = 0.0f;
         float                  dLo[2] = { 1e9f, 1e9f }, dHi[2] = { -1e9f, -1e9f };   // the doodads' x and y: what they cover
         std::vector<float>     dPos;            // each doodad's place, x y z: to know the client's own draws
+        std::vector<float>     fPos;            // a tile held for its ground: where its trees and bushes stand, x y z,
+        std::vector<uint8_t>   fKind;           // ...and FoliageKind's answer, so that they are known as far as they are drawn
         std::vector<float>     dAnim;           // the places of the animated ones, left out: the client's
         std::vector<std::string> dAnimName;     // draws of them cast instead (a gryphon roost)
         std::vector<std::string> dAnimFull;     // ...their models' full names, for the object table (shadow.cpp)
@@ -335,6 +337,8 @@ namespace
     constexpr float kBigReach = 60.0f;
     unsigned g_m2Gen = 0;
 
+    int FoliageKind(const std::string& name);
+
     // The tile's MDDF into its two doodad buffers.
     // bigOnly: a tile held for its ground. Its doodads that reach kBigReach, and nothing else.
     void Doodads(const std::vector<uint8_t>& d, Mesh& m, unsigned gen, bool bigOnly)
@@ -461,6 +465,11 @@ namespace
                 name.erase(dot);   // X.MDX and X.M2 are one model
             if (bigOnly)
             {
+                if (const int kind = FoliageKind(name))
+                {
+                    m.fPos.insert(m.fPos.end(), pos, pos + 3);
+                    m.fKind.push_back(static_cast<uint8_t>(kind));
+                }
                 // Its reach, measured once: the model is kept only if it is big, or a full tile has it.
                 auto rr = g_m2Reach.find(name);
                 if (rr == g_m2Reach.end())
@@ -1434,6 +1443,13 @@ namespace
         {
             add(kv.second.mesh.dPos, kv.second.mesh.dName);
             add(kv.second.mesh.dAnim, kv.second.mesh.dAnimName);
+            const Mesh& m = kv.second.mesh;
+            for (size_t i = 0; i < m.fKind.size(); ++i)
+            {
+                const float* q = &m.fPos[i * 3];
+                g_foliageGrid[CellKey(static_cast<long long>(floorf(q[0] * 0.25f)), static_cast<long long>(floorf(q[1] * 0.25f)))]
+                    .push_back({ { q[0], q[1], q[2] }, m.fKind[i] });
+            }
         }
     }
 

@@ -302,6 +302,7 @@ namespace
             o.fog        = read(L"Fog", 0.0f, 4.0f);
             o.haze       = read(L"Haze", 0.0f, 4.0f);
             o.saturation = read(L"Saturation", 0.0f, 2.0f);
+            o.wind       = read(L"Wind", 0.0f, 3.0f);
             z.overrides.push_back(std::move(o));
         }
     }

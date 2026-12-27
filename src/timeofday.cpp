@@ -666,7 +666,16 @@ bool TimeLocalWrite(bool on)
 // relog. GetGameTime still gives the server's time, so the addon sends it, and it is written once.
 void TimeGiveBack(float hour)
 {
-    if (g_cfg.time.enabled || g_otherDll || !g_checked || !g_usable)
+    if (g_cfg.time.enabled || g_otherDll)
+        return;
+    if (!g_checked)   // nothing written yet this session: the login's hour put right (the addon, 12 hours off)
+    {
+        const TimeSettings& t = g_cfg.time;
+        g_checked = true;
+        g_usable  = Validate();
+        g_checkedAddr[0] = t.addrMinutes; g_checkedAddr[1] = t.addrFraction; g_checkedAddr[2] = t.addrMinutesF;
+    }
+    if (!g_usable)
         return;
     const float    minutes = fmodf(fmodf(hour, 24.0f) + 24.0f, 24.0f) * 60.0f;
     const uint32_t m       = static_cast<uint32_t>(minutes) % 1440;

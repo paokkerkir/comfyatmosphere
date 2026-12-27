@@ -912,7 +912,7 @@ struct ZoneOverride
     float       clarity = -1.0f, waves = -1.0f, cloudCover = -1.0f, cloudThickness = -1.0f;
     float       cloudBrightness = -1.0f, cloudSpeed = -1.0f, cloudSkyTint = -1.0f, cloudWeather = -1.0f;
     int         gradeDay = kZoneUnset, gradeNight = kZoneUnset;
-    float       warmth = -1.0f, humidity = -1.0f, fog = -1.0f, haze = -1.0f, saturation = -1.0f;
+    float       warmth = -1.0f, humidity = -1.0f, fog = -1.0f, haze = -1.0f, saturation = -1.0f, wind = -1.0f;
 };
 struct ZoneSettings
 {
@@ -922,6 +922,7 @@ struct ZoneSettings
     bool  clouds = true;          // the clouds' cover, thickness, brightness, speed and tint (Zone Clouds)
     bool  grade  = true;          // the zone's tint and saturation over the world, by day and night (Zone Colors)
     float gradeStrength = 0.6f;   // 0..1.5: how much of it (Zone Colors Strength)
+    bool  wind   = true;          // each zone's own share of the shared wind (Zone Wind)
     std::vector<ZoneOverride> overrides;
 };
 
@@ -946,9 +947,12 @@ struct ClimateSettings
 struct FoliageSettings
 {
     bool  enabled = true;     // they move with the wind (Swaying Trees)
-    float sway    = 1.0f;     // 0..3 (Tree Sway)
+    float sway    = 0.1f;     // 0..3 (Tree Sway)
+    float bushSway = 0.1f;    // 0..3 (Bush Sway)
+    float flutter = 0.1f;     // 0..3: their leaves' quick small motion (Leaf Flutter)
+    float contact = 1.0f;     // 0..2: leaves and bushes give way to you (Leaves Give Way)
     bool  leaves  = true;     // their leaves painted finer, with the gaps filled (Leafier Trees)
-    float fill    = 0.5f;     // 0..1: how much of the gaps (Leaf Fill)
+    float fill    = 0.6f;     // 0..1: how much of the gaps (Leaf Fill)
 };
 
 // The land under the weather (land.cpp).
@@ -982,6 +986,7 @@ struct DaylightSettings
     X(Climate,        climate.enabled,      "climate", "enabled", "Climate") \
     X(ClimateCoast,   climate.coast,        "climate", "coast",   "Land and Sea Wind") \
     X(ZoneGrade,      zones.grade,          "zones",   "grade",   "Zone Colors") \
+    X(ZoneWind,       zones.wind,           "zones",   "wind",    "Zone Wind") \
     X(Trees,          foliage.enabled,      "foliage", "enabled", "Swaying Trees") \
     X(Leaves,         foliage.leaves,       "foliage", "leaves",  "Leafier Trees") \
     X(CloudShade,     land.shade,           "land",    "cloudShade", "Cloud Shadows") \
@@ -996,6 +1001,9 @@ struct DaylightSettings
     X(ClimateStrength, climate.strength,    "climate", "strength",      "Climate Strength",     0.0f, 2.0f) \
     X(ZoneGradeStrength, zones.gradeStrength, "zones", "gradeStrength", "Zone Colors Strength", 0.0f, 1.5f) \
     X(TreeSway,       foliage.sway,         "foliage", "sway",          "Tree Sway",            0.0f, 3.0f) \
+    X(BushSway,       foliage.bushSway,     "foliage", "bushSway",      "Bush Sway",            0.0f, 3.0f) \
+    X(LeafFlutter,    foliage.flutter,      "foliage", "flutter",       "Leaf Flutter",         0.0f, 3.0f) \
+    X(LeafContact,    foliage.contact,      "foliage", "contact",       "Leaves Give Way",      0.0f, 2.0f) \
     X(LeafFill,       foliage.fill,         "foliage", "fill",          "Leaf Fill",            0.0f, 1.0f) \
     X(CloudShadeStrength, land.shadeStrength, "land",  "cloudShadeStrength", "Cloud Shadow Strength", 0.0f, 0.8f) \
     X(FarHazeStrength, land.hazeStrength,   "land",    "hazeStrength",  "Far Haze Strength",    0.0f, 1.0f) \

@@ -110,7 +110,7 @@ namespace
             static double last = 0.0;
             static float  gone = 0.0f;
             const double now = Now();
-            gone += w.speed * sqrtf(strength) * static_cast<float>((std::min)((std::max)(now - last, 0.0), 0.1));
+            gone += w.speed * (0.35f + 0.65f * (std::min)(strength, 3.0f)) * static_cast<float>((std::min)((std::max)(now - last, 0.0), 0.1));
             gone = fmodf(gone, 100000.0f);
             last = now;
             const float ca = cosf(w.crossAngleDeg * (kTwoPi / 360.0f)), sa = sinf(w.crossAngleDeg * (kTwoPi / 360.0f));
@@ -118,7 +118,7 @@ namespace
             g_wf.d2[0] = dir[0] * ca - dir[1] * sa; g_wf.d2[1] = dir[0] * sa + dir[1] * ca;
             g_wf.phase1 = -fmodf(g_wf.k1 * gone, kTwoPi);
             g_wf.phase2 = -fmodf(g_wf.k2 * 1.37f * gone, kTwoPi);
-            g_wf.scale = w.scale * (std::min)(strength, 2.0f);
+            g_wf.scale = w.scale * (std::min)(strength, 3.0f);
         }
     }
 

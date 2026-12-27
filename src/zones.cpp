@@ -46,6 +46,17 @@ namespace
 #include "climatetable.inc"
     };
 
+    // How windy a place is; one not here has 1. Open coasts, high passes and plains over it, woods, bogs and caves under.
+    struct Blow { int id; float wind; };
+    const Blow kBlows[] = {
+        { 1, 1.15f }, { 3, 1.1f }, { 4, 1.1f }, { 8, 0.6f }, { 10, 0.6f }, { 11, 1.1f }, { 12, 0.7f }, { 14, 1.1f },
+        { 15, 0.8f }, { 16, 1.3f }, { 17, 1.1f }, { 25, 0.3f }, { 28, 0.8f }, { 33, 0.9f }, { 35, 1.2f }, { 36, 1.5f },
+        { 38, 1.0f }, { 40, 1.3f }, { 41, 1.4f }, { 44, 0.95f }, { 45, 1.4f }, { 46, 1.1f }, { 47, 1.2f }, { 51, 0.9f },
+        { 85, 0.7f }, { 130, 0.8f }, { 139, 0.9f }, { 141, 0.65f }, { 148, 1.2f }, { 215, 1.1f }, { 267, 1.0f }, { 331, 0.7f },
+        { 357, 0.8f }, { 361, 0.5f }, { 400, 1.3f }, { 405, 1.2f }, { 406, 1.35f }, { 440, 1.3f }, { 490, 0.55f }, { 493, 0.5f },
+        { 618, 1.4f }, { 1377, 1.35f }, { 1497, 0.15f }, { 1519, 0.8f }, { 1537, 0.15f }, { 1637, 0.9f }, { 1638, 1.4f },
+        { 1657, 0.6f }, { 2040, 1.1f }, { 2597, 1.5f } };
+
     // What is on screen, on its way to the zone's values.
     struct State
     {
@@ -54,6 +65,7 @@ namespace
         float clarity = 1.0f, waves = 1.0f, profile = 0.0f;
         float cover = 1.0f, thickness = 1.0f, detail = 1.0f, puff = 0.0f;
         float day[3] = { 1.0f, 1.0f, 1.0f }, night[3] = { 1.0f, 1.0f, 1.0f }, saturation = 1.0f;
+        float wind = 1.0f;
     };
     State  g_now;
     bool   g_primed = false;
@@ -99,6 +111,8 @@ namespace
         }
         if (s.waves)
             t.waves = z.waves;
+        if (s.wind)
+            t.wind = z.wind;
         if (s.grade)
         {
             if (z.gradeDay >= 0)
@@ -147,6 +161,7 @@ namespace
             to(g_now.night[i], t.night[i]);
         }
         to(g_now.saturation, t.saturation);
+        to(g_now.wind, t.wind);
     }
 
     void WindFrame(float dt)
@@ -154,7 +169,7 @@ namespace
         const WindSettings& w = g_cfg.wind;
         renderer::WindSettings s;
         s.enabled = w.enabled;
-        s.strength = w.strength;
+        s.strength = w.strength * g_now.wind;
         s.gustAmount = w.gusts;
         s.weatherResponse = w.storms;
         g_wind.Configure(s);
@@ -212,6 +227,9 @@ ZoneLook ZoneLookOf(int id, bool withIni)
             z.gradeDay = a.gradeDay; z.gradeNight = a.gradeNight; z.saturation = a.saturation;
             break;
         }
+    for (const Blow& b : kBlows)
+        if (b.id == id)
+            z.wind = b.wind;
     // The cloud presets, one look shared by several zones. They go before the table: a zone in one takes no clouds from
     // the table. Their cover is an amount added; here it becomes a factor, as the table's is.
     const CloudSettings& cl = g_cfg.clouds;
@@ -255,6 +273,7 @@ ZoneLook ZoneLookOf(int id, bool withIni)
                 if (o.fog >= 0.0f) z.fog = o.fog;
                 if (o.haze >= 0.0f) z.haze = o.haze;
                 if (o.saturation >= 0.0f) z.saturation = o.saturation;
+                if (o.wind >= 0.0f) z.wind = o.wind;
                 break;
             }
     if (z.name.empty())
@@ -298,7 +317,7 @@ void ZonesFrameEnd()
     const ZoneSettings& s = g_cfg.zones;
     const bool snap = !g_primed;
     const ZoneLook look = ZoneLookOf(g_zone, true);
-    if (s.water || s.waves || s.clouds || s.grade || g_now.saturation != 1.0f || g_now.day[0] != 1.0f ||
+    if (s.water || s.waves || s.clouds || s.grade || s.wind || g_now.wind != 1.0f || g_now.saturation != 1.0f || g_now.day[0] != 1.0f ||
         g_now.night[0] != 1.0f || g_now.colour > 0.0f || g_now.profile > 0.0f || g_now.waves != 1.0f ||
         g_now.clarity != 1.0f)
         Ease(Target(look), g_primed ? 1.0f - expf(-3.0f * dt / kFade) : 1.0f);
