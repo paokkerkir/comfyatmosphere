@@ -27,7 +27,11 @@ bool WaterReplacesSurface();
 unsigned WaterPool(const WaterChunk& c);
 // Whether the liquid texture bound at stage 0 is water's: blue or grey, not lava's red or slime's green.
 // Read once a texture, from its smallest level.
-bool WaterTextureIsWater(IDirect3DDevice9* dev, bool patchOnly = false);
+// sure: the building's files say there is a liquid here. Without that a nearly black texture is not taken for water.
+bool WaterTextureIsWater(IDirect3DDevice9* dev, bool patchOnly = false, bool sure = false);
+// The world drew this many triangles with depth after the water's first draw, ground or not (WaterBeforeDraw).
+void WaterNoteUnder(IDirect3DDevice9* dev, UINT prims, bool ground);
+bool WaterUnderTaken();
 // A pixel shader of one flat colour, for the debug view of the game's own liquid: red for water, magenta else.
 IDirect3DPixelShader9* WaterFlatShader(IDirect3DDevice9* dev, bool water);
 // After it: the chunk is held for the foam over it, drawn with the rest of the run by WaterFlush (2026-10-11).

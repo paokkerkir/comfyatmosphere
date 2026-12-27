@@ -2307,6 +2307,23 @@ bool MapFloorHeight(float x, float y, float below, float& z)
     return found;
 }
 
+int MapBuildingLiquid(const float origin[3], unsigned vertices)
+{
+    int found = -1;
+    for (const Inst& i : g_insts)
+    {
+        if (fabsf(i.p->pos[0] - origin[0]) > 1.0f || fabsf(i.p->pos[1] - origin[1]) > 1.0f || fabsf(i.p->pos[2] - origin[2]) > 1.0f)
+            continue;
+        if (i.m->state != Model::kReady)
+            return -1;
+        found = 0;
+        for (const WmoLiquid& l : i.m->liquids)
+            if (static_cast<unsigned>(l.xv * l.yv) == vertices)
+                return 1;
+    }
+    return found;
+}
+
 unsigned MapBuildingPool(const float origin[3], unsigned vertices)
 {
     for (const Inst& i : g_insts)

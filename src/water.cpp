@@ -4152,28 +4152,55 @@ namespace
 
 static void FinishChangedWaterRun(IDirect3DDevice9* dev, const WaterChunk& c);
 
+namespace
+{
+    unsigned g_underSince = 0, g_underTaken = 0;   // triangles drawn with depth since the copies; the copies this frame
+    bool     g_underGround = false;                // the ground among them
+}
+
+void WaterNoteUnder(IDirect3DDevice9*, UINT prims, bool ground)
+{
+    g_underSince += prims;
+    g_underGround = g_underGround || ground;
+}
+
+bool WaterUnderTaken()
+{
+    return g_copied;
+}
+
 void WaterBeforeDraw(IDirect3DDevice9* dev, const WaterChunk& c)
 {
     if (g_copied && WaterPending())
         FinishChangedWaterRun(dev, c);
-    if (g_copied || !WaterWanted())
+    // The copies again (2026-12-27): a building's water can come before the ground, and all the later water of the frame
+    // then lay over a bed that was not there: flat shapes with straight sides along the shore. Three more a frame at most.
+    const bool again = g_copied && !WaterPending() && g_underSince >= 64 && g_underTaken < 4 && WaterWanted();
+    if ((g_copied && !again) || !WaterWanted())
         return;
+    const bool sand = !again || g_underGround;
+    g_underSince = 0;
+    g_underGround = false;
+    ++g_underTaken;
     g_copied = true;
     // The water's GPU time (2026-10-06): its copies and the wet sand here, and the span from here to the world's
     // end, with our draws over each chunk in it (and the game's own, which cannot be taken apart from them).
-    BenchSectionBegin(dev, kBenchWaterSpan);
+    if (!again)
+        BenchSectionBegin(dev, kBenchWaterSpan);
     g_spanOpen = true;
-    BenchSectionBegin(dev, kBenchWaterPrep);
+    if (!again)
+        BenchSectionBegin(dev, kBenchWaterPrep);
     struct PrepEnd
     {
         IDirect3DDevice9* dev;
-        ~PrepEnd() { BenchSectionEnd(dev, kBenchWaterPrep, true); }
-    } prepEnd = { dev };
+        bool open;
+        ~PrepEnd() { if (open) BenchSectionEnd(dev, kBenchWaterPrep, true); }
+    } prepEnd = { dev, !again };
     // Nothing of ours is bound while the copies below are made into our textures, and the constants made below
     // go up at the next chunk (2026-10-06).
     UnbindFrame(dev);
     ChooseForm(dev);
-    if (g_form)
+    if (g_form && !again)
         RippleFeed(dev);
     g_copyOk = EnsureShaders(dev) && CopyUnder(dev);
     if (!g_copyOk)
@@ -4215,9 +4242,10 @@ void WaterBeforeDraw(IDirect3DDevice9* dev, const WaterChunk& c)
     // before, it showed dry and bright under the water, a light line along the shore (2026-10-02).
     // The swash film takes the sand's own brightness in the water's hue, as thin water does in the water pass, so
     // the wet sand pass reads the screen too: one copy before it, and one after for the water pass.
-    const bool before = g_cfg.water.swash > 0.0f && CopyScene(dev);
+    const bool before = sand && g_cfg.water.swash > 0.0f && CopyScene(dev);
     g_psc[190] = before ? 1.0f : 0.0f;
-    DrawWetSand(dev, c);
+    if (sand)
+        DrawWetSand(dev, c);
     g_sceneOk = CopyScene(dev);
     // [water] trace (2026-10-16, the owner: the water lighter or darker as the camera turns a little): set to a number
     // of seconds with /atmos, each frame's camera, whether the copies worked, and the frame's constants that changed
@@ -5967,13 +5995,15 @@ void WaterFrameEnd(IDirect3DDevice9* dev)
     g_copied = false;
     g_copyOk = false;
     g_sceneOk = false;
+    g_underSince = g_underTaken = 0;
+    g_underGround = false;
 }
 
 namespace
 {
     // Store the verdict on the texture so a recycled COM address cannot inherit it.
     const GUID kLiquidTag = { 0xc018472d, 0xbed2, 0x4c0a, { 0x86, 0xa2, 0xb9, 0x13, 0x47, 0x0d, 0xd5, 0x32 } };
-    enum LiquidTexture : DWORD { OtherLiquid, OrdinaryWater, PatchWater };
+    enum LiquidTexture : DWORD { OtherLiquid, OrdinaryWater, PatchWater, DarkWater };
 
     float Unpack565(uint16_t c, int ch)
     {
@@ -6040,8 +6070,12 @@ namespace
 // Water in a building comes in the same draws as its lava and slime (2026-10-03, Stormwind's canals): the
 // texture tells them apart. Blue at least as strong as red, and green not far over blue: water; red over blue
 // is lava, green far over blue slime. Each texture is judged once, and logged.
-bool WaterTextureIsWater(IDirect3DDevice9* dev, bool patchOnly)
+//
+// A nearly black one says nothing (2026-12-27, Alah'Thalas): a dark see-through sheet of the scenery came first in the
+// frame, was taken for water, and with it the copies below the water were taken before the ground was drawn.
+bool WaterTextureIsWater(IDirect3DDevice9* dev, bool patchOnly, bool sure)
 {
+    const auto says = [&](DWORD k) { return k == PatchWater || (!patchOnly && (k == OrdinaryWater || (k == DarkWater && sure))); };
     IDirect3DBaseTexture9* base = nullptr;
     if (FAILED(dev->lpVtbl->GetTexture(dev, 0, &base)) || !base)
         return false;
@@ -6050,7 +6084,7 @@ bool WaterTextureIsWater(IDirect3DDevice9* dev, bool patchOnly)
     if (SUCCEEDED(base->lpVtbl->GetPrivateData(base, kLiquidTag, &kind, &size)))
     {
         base->lpVtbl->Release(base);
-        return patchOnly ? kind == PatchWater : kind != OtherLiquid;
+        return says(kind);
     }
     bool patch = false;
     float rgb[3] = {};
@@ -6060,14 +6094,14 @@ bool WaterTextureIsWater(IDirect3DDevice9* dev, bool patchOnly)
         if (patch)
             kind = PatchWater;
         else if (rgb[2] >= rgb[0] && rgb[1] <= rgb[2] * 1.5f)
-            kind = OrdinaryWater;
+            kind = (std::max)((std::max)(rgb[0], rgb[1]), rgb[2]) < 0.06f ? DarkWater : OrdinaryWater;
         base->lpVtbl->SetPrivateData(base, kLiquidTag, &kind, sizeof(kind), 0);
         if (patch || !patchOnly)
             Log("water: texture %p, colour %.2f %.2f %.2f: %s", base, rgb[0], rgb[1], rgb[2],
-                patch ? "patch-W water" : kind == OrdinaryWater ? "water" : "other liquid");
+                patch ? "patch-W water" : kind == OrdinaryWater ? "water" : kind == DarkWater ? "water only where a building's files say so" : "other liquid");
     }
     base->lpVtbl->Release(base);
-    return patchOnly ? kind == PatchWater : kind != OtherLiquid;
+    return says(kind);
 }
 
 void WaterReset()

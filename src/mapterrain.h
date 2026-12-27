@@ -102,6 +102,9 @@ bool MapBuildingWaterAt(const float origin[3], float x, float y, float z, float&
 // The water of the building placed at `origin`: 0 when it lies in the open air or is not held, else a pool in a room, as
 // 0x01rrggbb with the colour the building's file gives it (0x01000000: none). The pool with this many vertices decides.
 unsigned MapBuildingPool(const float origin[3], unsigned vertices);
+// Whether the building that stands at a draw's origin has a liquid of so many vertices in its files: 1 yes, 0 no, -1 no
+// building read there (a ship, a tile still loading).
+int MapBuildingLiquid(const float origin[3], unsigned vertices);
 void MapBuildingWaterLog(const float origin[3], float x, float y);   // for the probe: why MapBuildingWaterAt says no
 // The ground's height from the tiles loaded, at a point; false where no tile is held.
 bool MapGroundHeight(float x, float y, float& z);

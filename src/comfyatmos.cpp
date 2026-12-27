@@ -2469,12 +2469,21 @@ namespace
         tex->lpVtbl->Release(tex);
     }
 
+    bool IsGroundDraw(IDirect3DDevice9* dev);
+
     inline void CountDraw(IDirect3DDevice9* dev, const char* kind, D3DPRIMITIVETYPE prim, UINT pc,
                           bool indexed = false, UINT first = 0, UINT nv = 0, const void* upData = nullptr)
     {
         // Not the portrait's draws before the sky (SmallViewport): the sky's phase ends by the count too.
         if (!g_inPass && (!g_skyPhase || !SmallViewport(dev)))
             g_frameDraws++;
+        if (!g_inPass && !g_skyPhase && !g_worldEnded && WaterUnderTaken())
+        {
+            DWORD zwrite = 0;
+            dev->lpVtbl->GetRenderState(dev, D3DRS_ZWRITEENABLE, &zwrite);
+            if (zwrite)
+                WaterNoteUnder(dev, pc, IsGroundDraw(dev));
+        }
         if (!g_worldEnded && !g_inPass && g_fogEnable && g_fog.haveColor && (g_fog.color & 0xFFFFFF))
             FogColourDraw(g_fog.color, pc);
         if (!g_probe.active)
@@ -3183,6 +3192,22 @@ namespace
         return ok;
     }
 
+    // A building's water: the building's own files must have a liquid of this many points. Where no building is read (a
+    // ship) the texture alone tells.
+    bool IsBuildingWater(IDirect3DDevice9* dev, UINT nv)
+    {
+        if (!WaterTextureIsWater(dev, false, true))
+            return false;   // nearly every draw of this form ends here
+        float cam[3];
+        int files = -1;
+        if (ClientCamera(cam))
+        {
+            const float o[3] = { g_world.m[3][0] + cam[0], g_world.m[3][1] + cam[1], g_world.m[3][2] + cam[2] };
+            files = MapBuildingLiquid(o, nv);
+        }
+        return files == 1 || (files != 0 && WaterTextureIsWater(dev));
+    }
+
     // The client's liquid by its form alone (see WaterKind): never part of the sky.
     bool IsLiquidForm(IDirect3DDevice9* dev, UINT nv)
     {
@@ -3193,7 +3218,7 @@ namespace
         if (!blend)
             return false;
         dev->lpVtbl->GetFVF(dev, &fvf);
-        return (fvf == 0x212 && nv == 81) || (fvf == 0x152 && WaterTextureIsWater(dev));
+        return (fvf == 0x212 && nv == 81) || (fvf == 0x152 && IsBuildingWater(dev, nv));
     }
 
     bool IsGroundDraw(IDirect3DDevice9* dev)
@@ -3484,7 +3509,7 @@ namespace
                     ++g_missNow[kMissOther];
                 return kNotLiquid;
             }
-            if (fvf == 0x152 && WaterTextureIsWater(dev, true))
+            if (fvf == 0x152 && IsBuildingWater(dev, nv))
                 return kCityWater;
             return kNotLiquid;
         }
@@ -3497,7 +3522,7 @@ namespace
         }
         if (g_waterPs.count(ps) != 0 && fvf == 0x212)
             return kWater;
-        if (fvf == 0x152 && WaterTextureIsWater(dev))
+        if (fvf == 0x152 && IsBuildingWater(dev, nv))
             return kCityWater;
         return kLiquidOther;
     }
