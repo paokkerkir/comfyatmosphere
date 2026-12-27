@@ -37,7 +37,9 @@
 
 namespace
 {
-    constexpr int kMap = 2048, kSide = 8, kTiles = kSide * kSide, kTile = kMap / kSide;
+    // The map's side (4096, or 2048 with Cloud Resolution under 75%), made a part of 256 x 256 a frame.
+    constexpr int kPart = 256, kFillParts = 12;   // ...and this many a frame while there is none yet
+    int g_size = 4096, g_side = 16, g_parts = 256;
 
     const char* kMarchHlsl = R"HLSL(
 // The field and its light follow friends-graphics' VolumetricClouds.cpp (kasperfriend, with permission).
@@ -51,14 +53,16 @@ float4 gC   : register(c3);    // the base's height, the layer's thickness, the 
 float4 gSun : register(c4);    // to the sun, w the powder
 float4 gS   : register(c5);    // the shape: xy offset, z 1 / its size, w the height's
 float4 gD   : register(c6);    // the detail: xy offset, z 1 / its size, w how deep it carves
+float4 gK   : register(c8);    // x the map's side, y the cover's start
 float4 gX   : register(c7);    // x the extinction a yard, y the light's share of it, z how round they are, w the light's step
 float Cover(float2 p, out float big)
 {
-    float a = tex2Dlod(sNoise, float4(p * gL0.z + gL0.xy, 0, 4.5)).r;
-    float b = tex2Dlod(sNoise, float4(p * gL1.z + gL1.xy, 0, 4.5)).g;
+    float a = tex2Dlod(sNoise, float4(p * gL0.z + gL0.xy, 0, 4.2)).r;
+    float b = tex2Dlod(sNoise, float4(p * gL1.z + gL1.xy, 0, 4.2)).g;
     big = tex2Dlod(sNoise, float4(p * gL3.z + gL3.xy, 0, 1.0)).a;
     float over = a * 0.62 + b * 0.38 - (1.0 - max(0.0, gC.z + (big - 0.5) * 0.6));
-    return saturate(over * 3.0 + 0.36);
+    // gK.y is set so that as much of the sky is covered as Cloud Cover gave before these shapes (build-testing, cov.sh).
+    return saturate(gK.y + over * 2.4);
 }
 // A flat sheet, a cumulus with a flat foot and a round top, a tower.
 float Gradient(float h, float type)
@@ -72,7 +76,8 @@ float Density(float2 p, float h, float erosion)
 {
     float big;
     float cov = Cover(p, big);
-    float g = Gradient(h, saturate(0.22 + 0.55 * big * cov + gX.z * 0.25));
+    float top = lerp(0.45, 1.0, sqrt(saturate((cov - gK.y) / 0.55)));   // high in its middle, low at its rim: a dome, not a pillar
+    float g = h < top ? Gradient(h / top, saturate(0.22 + 0.55 * big * cov + gX.z * 0.25)) : 0.0;
     [branch] if (cov * g <= 0.0)
         return 0.0;
     float4 s = tex3Dlod(sShape, float4(p * gS.z + gS.xy, h * gS.w, 0));
@@ -85,7 +90,8 @@ float Density(float2 p, float h, float erosion)
     {
         // Shreds at the foot, billows at the top; the inside stays whole.
         float3 n = tex3Dlod(sDetail, float4(p * gD.z + gD.xy, h * gC.y * gD.z, 0)).rgb;
-        float  f = n.r * 0.625 + n.g * 0.25 + n.b * 0.125;
+        float3 m = tex3Dlod(sDetail, float4(p * gD.z * 3.1 + gD.xy * 3.0, h * gC.y * gD.z * 3.1, 0)).rgb;   // and finer
+        float  f = n.r * 0.46 + n.g * 0.20 + m.r * 0.22 + m.g * 0.12;
         float  eroded = saturate((d - lerp(1.0 - f, f, saturate(h * 4.0)) * erosion * (1.0 - d * 0.7)) / max(1.0 - erosion, 0.08));
         d = lerp(d, eroded, saturate(h * 10.0));
     }
@@ -107,7 +113,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     float3 phase = float3(one, lerp(1.0, one, 0.55), lerp(1.0, one, 0.3025));
     const float N = 96.0;
     float  least = max(gC.y / 60.0, (end - t) / (N * 0.8));
-    t += (0.5 + (frac(52.9829189 * frac(dot(uv * 2048.0, float2(0.06711056, 0.00583715)))) - 0.5) * 0.25) * least;
+    t += (0.5 + (frac(52.9829189 * frac(dot(uv * gK.x, float2(0.06711056, 0.00583715)))) - 0.5) * 0.25) * least;
     float  trans = 1.0, light = 0.0, high = 0.0, dist = 0.0, mode = -1.0;   // mode < 0: long steps, looking for a cloud
     [loop] for (int i = 0; i < 96; ++i)
     {
@@ -173,11 +179,11 @@ float4 gHaze  : register(c7);   // the horizon's colour, w 1 / the yards
 float4 gMove  : register(c8);   // what the wind has moved each map since, yards over the base's height
 float4 gM     : register(c9);   // x the horizon's sine, y 1 / the detail's size (over the height), zw its offset
 float4 gStyle : register(c10);  // x the glow toward the sun, y the shading's strength, z cel shading, w its bands' softness
-float4 gSoft  : register(c11);  // x how soft the edges are, y the storm's darkness
+float4 gSoft  : register(c11);  // x how soft the edges are, y the storm's darkness, z 1 / the map's side
 // The map is larger on the screen than its texels, each marched from its own place: four taps smooth both.
 float4 Soft(sampler2D s, float2 u)
 {
-    const float o = 0.7 / 2048.0;
+    const float o = 0.6 * gSoft.z;
     return (tex2Dlod(s, float4(u + float2(-o, -o * 0.4), 0, 0)) + tex2Dlod(s, float4(u + float2(o * 0.4, -o), 0, 0))
           + tex2Dlod(s, float4(u + float2(o, o * 0.4), 0, 0)) + tex2Dlod(s, float4(u + float2(-o * 0.4, o), 0, 0))) * 0.25;
 }
@@ -216,7 +222,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     [flatten] if (gStyle.z > 0.5)
         sun = (smoothstep(0.45 - gStyle.w, 0.45 + gStyle.w, sun) + smoothstep(1.0 - gStyle.w, 1.0 + gStyle.w, sun)) * 0.55;
     // The sun's light, and the sky's: most of it from above, a darker foot.
-    float3 col = gLit.rgb * sun * 0.62 + gShade.rgb * lerp(0.50, 0.98, m.g);
+    // White where the sun falls: the sky's colour is the shaded side's, not laid over the light.
+    // Rolled off, so the clouds round the sun keep their billows instead of burning out to one white.
+    float  lit = (1.0 - exp(-2.1 * pow(sun, 1.7))) * lerp(0.74, 1.0, m.g);
+    float3 col = gLit.rgb * lit * 0.98 + gShade.rgb * lerp(0.56, 1.04, m.g) * (1.0 - 0.60 * lit);
     float  hz = saturate(m.b * 60000.0 * gHaze.w);
     hz *= hz;
     col = lerp(col, gHaze.rgb, hz * 0.8);
@@ -240,11 +249,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     };
     Map    g_maps[3];         // shown first, shown next, being made
     int    g_tile = -1;       // the next part; -1: nothing made yet
-    bool   g_tried = false, g_failed = false;
+    bool   g_tried = false, g_failed = false, g_filling = false;
     double g_lastAt[2] = {};
     IDirect3DPixelShader9* g_march = nullptr;
     IDirect3DVolumeTexture9 *g_shape = nullptr, *g_detail = nullptr;
-    constexpr double kShapeSpan = 3000.0, kDetailSpan = 300.0;   // yards they repeat over
+    constexpr double kShapeSpan = 1500.0, kDetailSpan = 260.0;   // yards they repeat over
     cloudnoise::Volume3D g_bits[2];
     std::atomic<int> g_noiseState{ 0 };     // 0 not asked, 1 being made, 2 made
 
@@ -328,7 +337,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         g_draw  = Make(dev, kDrawHlsl, "cloudvolume_ps");
         bool ok = g_march && g_draw;
         for (Map& m : g_maps)
-            ok = ok && SUCCEEDED(dev->lpVtbl->CreateTexture(dev, kMap, kMap, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+            ok = ok && SUCCEEDED(dev->lpVtbl->CreateTexture(dev, g_size, g_size, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
                                                             D3DPOOL_DEFAULT, &m.tex, nullptr));
         g_failed = !ok;
         Log("clouds: the volumetric clouds' maps %s", ok ? "made" : "could not be made");
@@ -372,7 +381,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             d->SetSamplerState(dev, 0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
             d->SetVertexShader(dev, vs);
             d->SetPixelShader(dev, g_march);
-            float pc[8 * 4] = {};
+            float pc[9 * 4] = {};
             memcpy(pc, m.layer, 48);
             pc[12] = cover.height; pc[13] = look.thickness; pc[14] = cover.cover; pc[15] = 0.55f * look.glow;
             memcpy(pc + 16, look.sun, 12);
@@ -389,13 +398,14 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             pc[26] = static_cast<float>(1.0 / kDetailSpan);
             pc[27] = std::clamp(0.80f * look.detail, 0.0f, 0.95f);
             pc[28] = 0.022f * look.density; pc[29] = 0.55f; pc[30] = look.puffiness; pc[31] = look.thickness * 0.07f;
-            d->SetPixelShaderConstantF(dev, 0, pc, 8);
-            const float half[4] = { -1.0f / kMap, 1.0f / kMap, 0.0f, 0.0f };
+            pc[32] = static_cast<float>(g_size); pc[33] = 0.17f;
+            d->SetPixelShaderConstantF(dev, 0, pc, 9);
+            const float half[4] = { -1.0f / g_size, 1.0f / g_size, 0.0f, 0.0f };
             d->SetVertexShaderConstantF(dev, 0, half, 1);
             d->SetFVF(dev, D3DFVF_XYZ | D3DFVF_TEX1);
             for (int t = from; t < to; ++t)
             {
-                const float s = 1.0f / kSide, u0 = (t % kSide) * s, v0 = (t / kSide) * s, u1 = u0 + s, v1 = v0 + s;
+                const float s = 1.0f / g_side, u0 = (t % g_side) * s, v0 = (t / g_side) * s, u1 = u0 + s, v1 = v0 + s;
                 const Vertex q[4] = { { u0 * 2 - 1, 1 - v0 * 2, 0, u0, v0 }, { u1 * 2 - 1, 1 - v0 * 2, 0, u1, v0 },
                                       { u0 * 2 - 1, 1 - v1 * 2, 0, u0, v1 }, { u1 * 2 - 1, 1 - v1 * 2, 0, u1, v1 } };
                 d->DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof(Vertex));
@@ -431,38 +441,48 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
 bool CloudVolumeDraw(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, const D3DMATRIX& inv, const CloudCoverNow& cover,
                      const CloudVolumeLook& look, UINT w, UINT h, float quadZ)
 {
+    const int size = look.fine ? 4096 : 2048;
+    if (size != g_size)
+    {
+        CloudVolumeReset();
+        g_size = size;
+        g_side = size / kPart;
+        g_parts = g_side * g_side;
+    }
     if (!cover.noise || !Ensure(dev) || ((!g_shape || !g_detail) && !MakeNoise3D(dev)))
         return false;
     const double at[2] = { cover.at[0], cover.at[1] };
     const double jump = fabs(at[0] - g_lastAt[0]) + fabs(at[1] - g_lastAt[1]);
     g_lastAt[0] = at[0];
     g_lastAt[1] = at[1];
-    if (g_tile < 0 || jump > 400.0)   // the first, or another place: all of it now
+    if (g_tile < 0 || jump > 400.0)   // the first, or another place: all of it, over a few frames, and no clouds until then
     {
         Begin(cover, at);
-        March(dev, vs, cover, look, 0, kTiles);
+        g_filling = true;
+    }
+    const int to = (std::min)(g_tile + (g_filling ? kFillParts : 1), g_parts);
+    March(dev, vs, cover, look, g_tile, to);
+    g_tile = to;
+    if (g_tile >= g_parts)
+    {
         Turn();
-        // Both maps shown are this one: made once and copied.
-        IDirect3DSurface9 *a = nullptr, *b = nullptr;
-        if (SUCCEEDED(g_maps[1].tex->lpVtbl->GetSurfaceLevel(g_maps[1].tex, 0, &a)) &&
-            SUCCEEDED(g_maps[0].tex->lpVtbl->GetSurfaceLevel(g_maps[0].tex, 0, &b)))
-            dev->lpVtbl->StretchRect(dev, a, nullptr, b, nullptr, D3DTEXF_NONE);
-        SafeRelease(a);
-        SafeRelease(b);
-        memcpy(g_maps[0].at, g_maps[1].at, sizeof(g_maps[0].at));
-        memcpy(g_maps[0].layer, g_maps[1].layer, sizeof(g_maps[0].layer));
-        Begin(cover, at);
-        ++g_full;
-    }
-    else
-    {
-        March(dev, vs, cover, look, g_tile, g_tile + 1);
-        if (++g_tile >= kTiles)
+        if (g_filling)   // both maps shown are this one
         {
-            Turn();
-            Begin(cover, at);
+            IDirect3DSurface9 *a = nullptr, *b = nullptr;
+            if (SUCCEEDED(g_maps[1].tex->lpVtbl->GetSurfaceLevel(g_maps[1].tex, 0, &a)) &&
+                SUCCEEDED(g_maps[0].tex->lpVtbl->GetSurfaceLevel(g_maps[0].tex, 0, &b)))
+                dev->lpVtbl->StretchRect(dev, a, nullptr, b, nullptr, D3DTEXF_NONE);
+            SafeRelease(a);
+            SafeRelease(b);
+            memcpy(g_maps[0].at, g_maps[1].at, sizeof(g_maps[0].at));
+            memcpy(g_maps[0].layer, g_maps[1].layer, sizeof(g_maps[0].layer));
+            g_filling = false;
+            ++g_full;
         }
+        Begin(cover, at);
     }
+    if (g_filling)
+        return false;
     auto* d = dev->lpVtbl;
     IDirect3DTexture9* tex[3] = { g_maps[0].tex, g_maps[1].tex, cover.noise };
     for (DWORD s = 0; s < 3; ++s)
@@ -476,11 +496,12 @@ bool CloudVolumeDraw(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, const D3
         d->SetSamplerState(dev, s, D3DSAMP_SRGBTEXTURE, 0);
     }
     float pc[12 * 4] = {};
+    pc[46] = 1.0f / g_size;
     memcpy(pc, &inv, 64);
     memcpy(pc + 16, look.sun, 12);
     pc[19] = look.opacity;
     memcpy(pc + 20, look.lit, 12);
-    pc[23] = static_cast<float>(g_tile) / kTiles;
+    pc[23] = static_cast<float>(g_tile) / g_parts;
     memcpy(pc + 24, look.shade, 12);
     pc[27] = look.rain;
     memcpy(pc + 28, look.fog, 12);
@@ -525,7 +546,7 @@ void CloudVolumeReset()
 
 void CloudVolumeStatus(char* out, int size)
 {
-    snprintf(out, size, "volumetric: part %d of %d, %u whole maps made", g_tile, kTiles, g_full);
+    snprintf(out, size, "volumetric: part %d of %d, %u whole maps made", g_tile, g_parts, g_full);
 }
 
 void CloudVolumeShaderList()

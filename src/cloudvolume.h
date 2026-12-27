@@ -11,7 +11,7 @@ struct CloudVolumeLook
     float opacity, horizon, haze, rain;   // haze: the yards at which they fade into the horizon
     float thickness;              // yards
     float puffiness, detail, density, glow, shading, soft, storm, bands;   // 1: as made; puffiness and soft 0..1
-    bool  cel;
+    bool  cel, fine;              // fine: the map in its full size
     float at[2];                  // the camera less the wind's way, yards (reduced to the noise's periods is not needed)
 };
 // Inside the clouds' own saved state, at the sky; w x h is the target. False: nothing drawn.
