@@ -17,6 +17,7 @@ void VolumeFrameEnd();                    // at Present: count the frame, log th
 // The fog, for the lamps (lampglow.cpp), as this frame's fog pass found it: its density per yard at the
 // ground, dawn included (0 when the fog is off), and how many times that it holds at a camera-relative point.
 float FogDensityNow();
+float FogMorningNow();   // how many times thicker the hour makes it: 1 by day, 2 at dawn by default
 float FogThicknessAt(const float rel[3]);
 void VolumeStatsText(std::string& out);   // the on-screen stats (/atmos stats): the fog's figures, as name=value;
 

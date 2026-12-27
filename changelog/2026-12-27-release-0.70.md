@@ -14,12 +14,10 @@ Weather, trees, clouds, water and rooms now belong to the zone you stand in. Ins
 | Land and Sea Wind | By day the wind comes in from the sea, at night it blows out to it. Ridges have more wind, valleys less. |
 | Zone Colors | A light tint for each zone, by day and by night. |
 | Cloud Shadows, Far Haze | The clouds' shade moves over the land, and what is far fades into the horizon. |
-| Wet Ground | Rain darkens the ground, leaves puddles, and lamps shine in it. |
+| Wet Ground | Rain darkens the ground and leaves puddles that mirror what stands round them, with rings where drops fall. Lamps shine in it. |
 | Daylight Indoors | The sky's light comes into rooms through doors and windows. |
 
 Clouds have a new style, **Volumetric**: white tops over violet shade, with their own sliders for thickness, solidity, brightness, shading, sky tint, glow, fine detail, horizon fade and storm. Cloud Cover means the same as in the other styles.
-
-The moon's and the sun's shine on lit ground now stays where it is while the camera turns.
 
 ## Foliage
 

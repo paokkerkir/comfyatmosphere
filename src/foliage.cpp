@@ -165,6 +165,7 @@ namespace
     };
     struct Kind { int kind; double until; };   // 0 not foliage, else as MapFoliageAt
     std::unordered_map<Key, Kind, KeyHash> g_kinds;
+    std::unordered_map<IDirect3DBaseTexture9*, int> g_texKinds;   // what a texture was last drawn on, for a draw not placed
 
     float    g_low[kLow * 4] = {};   // the client's c0 to c30, put back after each of our draws
     bool     g_lowKnown = false;
@@ -569,9 +570,35 @@ bool FoliageBegin(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, INT base, U
     if (it == g_kinds.end() || g_last > it->second.until)
     {
         float pos[3];
-        const int k = ShadowDrawPosition(dev, pos) ? MapFoliageAt(pos, 1.5f) : -1;
-        // Not known there: its tile may still be loading. Known ones are looked at again too, as a buffer can be another's.
-        const Kind v = { (std::max)(k, 0), g_last + (k < 0 ? 0.7 : 4.0) };
+        int k = ShadowDrawPosition(dev, pos) ? MapFoliageAt(pos, 1.5f) : -1;
+        const bool placed = k >= 0;
+        // Nothing is known there: its tile may still be loading, or the camera turned. The place is worked out by the camera of
+        // a frame or two ago, and far off that is yards beside the tree: all the trees lost their leaves for a moment as the
+        // camera turned (2026-12-27, the owner). What it was before stays then, or what its texture was last drawn on.
+        if (placed && k > 0 && tex)
+        {
+            if (g_texKinds.size() > 1024)
+                g_texKinds.clear();
+            g_texKinds[tex] = k;
+        }
+        else if (!placed)
+        {
+            const auto t = tex ? g_texKinds.find(tex) : g_texKinds.end();
+            k = it != g_kinds.end() && it->second.kind ? it->second.kind : t != g_texKinds.end() ? t->second : 0;
+        }
+        if (!placed && g_cfg.trace)
+        {
+            static unsigned kept = 0, none = 0;
+            static double next = 0.0;
+            ++(k ? kept : none);
+            if (g_last >= next)
+            {
+                next = g_last + 2.0;
+                Log("foliage: draws not found on the map: %u kept what they were, %u without", kept, none);
+            }
+        }
+        // Known ones are looked at again too, as a buffer can be another's.
+        const Kind v = { k, g_last + (placed ? 4.0 : k ? 0.25 : 0.7) };
         if (it == g_kinds.end())
             it = g_kinds.emplace(key, v).first;
         else
@@ -757,6 +784,7 @@ void FoliageReset()
         DropLeaf(kv.second);
     g_leaves.clear();
     g_kinds.clear();
+    g_texKinds.clear();
     g_lowKnown = false;
     g_set = -1;
     g_c2New = true;

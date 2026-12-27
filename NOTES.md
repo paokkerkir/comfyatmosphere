@@ -4481,7 +4481,8 @@ same moment, covers 0.3, 0.45 and 0.7: old 24.4, 43.1, 76.8% of the sky, new 25.
 density. The map is 4096, made in 256 parts, one a frame; the first one 12 a frame, with no clouds shown until it is whole.
 
 **The shine on lit ground.** Fixed function with the local viewer off takes the way the camera faces for every point's way to the eye, so the
-shine turned with it: 50 degrees over a turn of 50. Kept on now (`hkSetRenderState`): 4 degrees, from the mesh. Host mode `shine`.
+shine turned with it: 50 degrees over a turn of 50. Kept on now (`hkSetRenderState`): 4 degrees, from the mesh. Host mode `shine`. In the
+game it changes nothing: its log says the client turns the local viewer on itself.
 
 **Trees torn.** The sway's constants lay over the last bones of a full batch (75 bones reach c255). They now take registers below the bones
 that the shader does not read. Host mode `trees`, with `SL=1` for the sliders.
@@ -4489,3 +4490,29 @@ that the shader does not read. Host mode `trees`, with `SL=1` for the sliders.
 **Where the time goes.** By night in Alah'Thalas, 2560 x 1410, 8x: 2.6 ms of GPU time for everything, shadow maps 1.0, light and fog 0.7, water 0.5,
 clouds 0.2 to 0.3. Half the light's steps saved 0.1, a 2048 shadow map 0.1. The host has no city, so it says nothing of the processor's
 part there: `/atmos bench` in the game does. `farEvery` is 4 since: a far caster's shade is up to 8 frames old.
+
+## The owner's second list on 0.70 (2026-12-27)
+
+**Water that changed with the camera** (Alah'Thalas, Auberdine). The map's buildings say in their files whether they hold water. A ship is not on
+the map, so its see-through parts were judged by colour alone, and any grey or pale one passed: it was painted as a pool, and the sea after
+it took its copies of the scene before the ground was drawn. Now the files decide where there are any, and elsewhere the points must also
+lie as a liquid's do, in a level grid of 4.17 yards (`IsLiquidShape`). Host mode `early` with `SHEET=<argb>` and `GLIT=1`; runner `es.sh`. With
+a grey sheet in view the sea's red went from 0.265 to 0.223 before, and stays now.
+
+**The sun's glitter** is down to 15% under rain. Turning the camera by itself changes it smoothly (host mode `glit`).
+
+**Trees that emptied as the camera turned.** A draw is placed on the map with the last merge's camera, a frame or two old. While turning, a
+far tree came out yards away from itself, was not found, and lost its leaves for 0.7 seconds. It keeps what it was now, or takes what its
+texture was last drawn on, and is looked at again after 0.25 seconds. `[general] trace = 1` logs how often. Host mode `trees` with `PAN=1`.
+
+**The server's clock 12 hours off.** The server sometimes gives the hour as a 12 hour clock has it: 7:52 for 19:52. The first check took a
+vote over the logins, and at a first login there was nothing to vote on. Now an hour of 13 or more, or 0, is known to be right and its distance to
+universal time is kept for the realm. Any other hour is read as whichever of its two meanings lies nearer to that, or to universal time
+before anything is known. Test: `addon/clk.lua`.
+
+**Wet ground.** Puddles were placed in the world, so on a ship they slid over the deck. They lie only within a yard or two of the map's
+ground or a building's top floor now, which a grid of 128 x 128 cells round the camera holds. A puddle mirrors the scene (14 steps through the
+depth, on a copy made only while it is wet), else the sky. In the noise of measuring at 2560 x 1410, 8x: under 0.1 ms.
+
+**White mountains at dawn.** Morning Fog doubles the fog at 6:00, and Far Haze whitened the same mountains again. The haze is divided by
+the morning's factor now.

@@ -117,7 +117,7 @@ struct ColourSettings
 struct AaSettings
 {
     int   mode    = 1;          // 0 = Off, 1 = FXAA, 2 = SMAA
-    int   quality = 2;          // 1 = Low, 2 = Medium, 3 = High
+    int   quality = 3;          // 1 = Low, 2 = Medium, 3 = High
     float sharpen = 0.25f;      // 0..1: RCAS contrast-adaptive sharpening (0 = off)
 };
 
@@ -961,7 +961,7 @@ struct FoliageSettings
     float sway    = 0.1f;     // 0..3 (Tree Sway)
     float bushSway = 0.1f;    // 0..3 (Bush Sway)
     float flutter = 0.1f;     // 0..3: their leaves' quick small motion (Leaf Flutter)
-    float contact = 1.0f;     // 0..2: leaves and bushes give way to you (Leaves Give Way)
+    float contact = 0.8f;     // 0..2: leaves and bushes give way to you (Leaves Give Way)
     bool  leaves  = true;     // their leaves painted finer, with the gaps filled (Leafier Trees)
     float fill    = 0.6f;     // 0..1: how much of the gaps (Leaf Fill)
 };
@@ -975,9 +975,9 @@ struct LandSettings
     float hazeStrength  = 0.55f;   // 0..1 (Far Haze Strength)
     float hazeDistance  = 900.0f;  // yards over which it comes, INI only
     bool  wet           = true;    // rain wets the ground (Wet Ground)
-    float wetStrength   = 1.0f;    // 0..1.5 (Wetness)
+    float wetStrength   = 1.2f;    // 0..1.5 (Wetness)
     float puddles       = 0.6f;    // 0..1 (Puddles)
-    float wetLights     = 1.0f;    // 0..3: the lamps' shine in it (Wet Reflections)
+    float wetLights     = 1.3f;    // 0..3: the lamps' shine in it (Wet Reflections)
     float testWet       = 0.0f;    // 0..1: wet without rain, to try it; INI and /atmos tune only
     int   debug         = 0;       // 1: what it adds, over black
 };
@@ -986,7 +986,7 @@ struct LandSettings
 struct DaylightSettings
 {
     bool  enabled  = true;   // the sky's light comes in through doors and windows (Daylight Indoors)
-    float strength = 1.0f;   // 0..2 (Daylight Strength)
+    float strength = 0.5f;   // 0..2 (Daylight Strength)
     float reach    = 1.0f;   // 0.5..2: how far into the room, INI only
     int   debug    = 0;      // 1: the light alone
 };

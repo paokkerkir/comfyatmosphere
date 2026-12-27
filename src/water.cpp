@@ -3231,7 +3231,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(z, uv).rrrr; }
             }
             return vis;
         };
-        const float sunVis = lowDisc(sun);
+        // Under a rain sky the sun is behind the clouds: a little of its glitter is left.
+        const float sunVis = lowDisc(sun) * (1.0f - 0.85f * (std::min)(g_rain * 1.5f, 1.0f));
         k[168] = sun[0]; k[169] = sun[1]; k[170] = sun[2];
         // By night the light is the larger moon (sun.cpp), with a glint of its own strength (Moon Glint).
         const bool moonUp = night > 0.5f;

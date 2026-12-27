@@ -2298,3 +2298,8 @@ void VolumeShaderList()
     ShaderPrecompile("volume_composite", kCompositeHlsl, "ps_3_0");
     ShaderPrecompile("volume_plain_composite", kPlainCompositeHlsl, "ps_2_0");
 }
+
+float FogMorningNow()
+{
+    return FogOn() ? MorningScale() : 1.0f;
+}

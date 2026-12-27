@@ -73,7 +73,7 @@ The **Zones** page also has Climate, Land and Sea Wind, Zone Colors, Cloud Shado
 
 ## Release defaults
 
-The supplied INI starts on server time. Lamp glow is 10 out of 100. Water brightness is 90%, clarity 100%, sky reflection 30%, water reflections 80%, foam 40%, wet sand 40%, zone saturation 40% and edge width 1.5 yards. Volumetric light, shadows (4096) and SMAA are on High. Spell lights are on at High quality, 8 lights and intensity 45, with auras, weapon enchants and ground effects. Zone Water, Zone Waves, Zone Clouds and Shared Wind are on. For more frames, turn off Spell Lights first, or pick a lower preset. Existing saved controls can override these defaults. Hardware MSAA remains a client setting.
+The supplied INI starts on server time and uses FXAA on High. Lamp glow is 10 out of 100. Water brightness is 90%, clarity 100%, sky reflection 30%, water reflections 80%, foam 40%, wet sand 40%, zone saturation 40% and edge width 1.5 yards. Volumetric light, shadows (4096) and SMAA are on High. Spell lights are on at High quality, 8 lights and intensity 45, with auras, weapon enchants and ground effects. Zone Water, Zone Waves, Zone Clouds and Shared Wind are on. For more frames, turn off Spell Lights first, or pick a lower preset. Existing saved controls can override these defaults. Hardware MSAA remains a client setting.
 
 ### Ambient occlusion
 

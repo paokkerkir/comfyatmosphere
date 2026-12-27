@@ -3213,8 +3213,76 @@ namespace
         return ok;
     }
 
+    // Whether the draw's points are a building's liquid: a level grid of 4.17 yard tiles in rows, as its files have it
+    // (2026-12-27, Alah'Thalas and Auberdine: a ship is no building of the map's, and any grey or pale see-through part of one
+    // passed by its colour for water. It was painted as a pool, over all that stood before it, and the frame's real water took
+    // its copies too early). Read once for a place in a buffer, and again after some seconds, as a buffer can be filled anew.
+    UINT g_drawFirst = 0;   // the draw's first vertex in the buffer (hkDrawIndexedPrimitive)
+    bool IsLiquidShape(IDirect3DDevice9* dev, UINT nv)
+    {
+        if (nv < 4 || nv > 16384)
+            return false;
+        IDirect3DVertexBuffer9* vb = nullptr;
+        UINT off = 0, stride = 0;
+        if (FAILED(dev->lpVtbl->GetStreamSource(dev, 0, &vb, &off, &stride)) || !vb)
+            return false;
+        struct Seen { UINT nv; bool grid; double until; };
+        static std::unordered_map<unsigned long long, Seen> seen;
+        const UINT start = off + g_drawFirst * stride;
+        const unsigned long long key = (static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(vb)) << 32) | start;
+        const double now = Now();
+        const auto it = seen.find(key);
+        if (it != seen.end() && it->second.nv == nv && now < it->second.until)
+        {
+            vb->lpVtbl->Release(vb);
+            return it->second.grid;
+        }
+        bool grid = false, read = false;
+        D3DVERTEXBUFFER_DESC vd = {};
+        void* p = nullptr;
+        if (stride >= 12 && SUCCEEDED(vb->lpVtbl->GetDesc(vb, &vd)) && start + static_cast<unsigned long long>(nv) * stride <= vd.Size &&
+            SUCCEEDED(vb->lpVtbl->Lock(vb, start, nv * stride, &p, D3DLOCK_READONLY)) && p)
+        {
+            read = true;
+            constexpr float kTile = 100.0f / 24.0f, kSlack = 0.02f;
+            const auto at = [&](UINT i) { return reinterpret_cast<const float*>(static_cast<const uint8_t*>(p) + i * stride); };
+            const float* a = at(0);
+            const float* b = at(1);
+            const float ex = b[0] - a[0], ey = b[1] - a[1];
+            if (fabsf(sqrtf(ex * ex + ey * ey) - kTile) < kSlack)
+            {
+                UINT row = 2;   // points in a row: up to the first that does not lie on its line
+                while (row < nv && fabsf(at(row)[0] - a[0] - ex * row) < kSlack && fabsf(at(row)[1] - a[1] - ey * row) < kSlack)
+                    ++row;
+                if (row < nv && nv % row == 0)
+                {
+                    const float fx = at(row)[0] - a[0], fy = at(row)[1] - a[1];
+                    grid = fabsf(sqrtf(fx * fx + fy * fy) - kTile) < kSlack && fabsf(ex * fx + ey * fy) < kSlack * kTile;
+                    for (UINT i = row; grid && i < nv; i += nv > 256 ? 7 : 1)
+                    {
+                        const float r = static_cast<float>(i / row), c = static_cast<float>(i % row);
+                        grid = fabsf(at(i)[0] - a[0] - ex * c - fx * r) < kSlack && fabsf(at(i)[1] - a[1] - ey * c - fy * r) < kSlack;
+                    }
+                }
+            }
+            vb->lpVtbl->Unlock(vb);
+        }
+        vb->lpVtbl->Release(vb);
+        static int logs = 0;
+        if (!grid && logs < 12 && it == seen.end())
+        {
+            ++logs;
+            Log("water: %u points of something the map does not know (a ship) have water's colour, but not its shape%s: left alone",
+                nv, read ? "" : " (their buffer could not be read)");
+        }
+        if (seen.size() > 2048)
+            seen.clear();
+        seen[key] = { nv, grid, now + (read ? 5.0 : 0.5) };
+        return grid;
+    }
+
     // A building's water: the building's own files must have a liquid of this many points. Where no building is read (a
-    // ship) the texture alone tells.
+    // ship, a tile still loading) its texture and its shape tell.
     bool IsBuildingWater(IDirect3DDevice9* dev, UINT nv)
     {
         if (!WaterTextureIsWater(dev, false, true))
@@ -3226,7 +3294,9 @@ namespace
             const float o[3] = { g_world.m[3][0] + cam[0], g_world.m[3][1] + cam[1], g_world.m[3][2] + cam[2] };
             files = MapBuildingLiquid(o, nv);
         }
-        return files == 1 || (files != 0 && WaterTextureIsWater(dev));
+        if (files >= 0)
+            return files == 1;
+        return WaterTextureIsWater(dev) && IsLiquidShape(dev, nv);
     }
 
     // The client's liquid by its form alone (see WaterKind): never part of the sky.
@@ -3766,6 +3836,7 @@ namespace
         if (!g_inWorld)
             return g_oDrawIdxPrim(dev, prim, bvi, mvi, nv, si, pc);
         HookTimer timer;
+        g_drawFirst = static_cast<UINT>(bvi + static_cast<INT>(mvi));
         SyncAtWater(dev, nv);
         // The water's held chunks (water.cpp, WaterFlush): drawn before the first draw after them that is not water.
         if (!g_inPass && WaterPending())

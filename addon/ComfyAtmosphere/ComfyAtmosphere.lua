@@ -2843,27 +2843,28 @@ function ComfyAtmosphereCheckClock()
 		return;
 	end
 	local h, m = GetGameTime();
-	local now = date("*t");
-	if not (h and m and now and now.hour) then
+	local utc = date("!*t");
+	if not (h and m and utc and utc.hour) then
 		return;
 	end
-	local apart = math.mod((h * 60 + m) - (now.hour * 60 + now.min) + 2880, 1440);
+	-- The server's clock less universal time, in minutes, -720 to 719. The server sometimes sends the hour at login as a
+	-- 12 hour clock has it: 7 for 19. An hour of 13 or more, or 0, cannot come from that: it is right, and is remembered.
+	local apart = math.mod((h * 60 + m) - (utc.hour * 60 + utc.min) + 2160, 1440) - 720;
 	ComfyAtmosphereDB = ComfyAtmosphereDB or {};
 	ComfyAtmosphereDB.clocks = ComfyAtmosphereDB.clocks or {};
 	local realm = GetRealmName and GetRealmName() or "?";
-	local c = ComfyAtmosphereDB.clocks[realm];
-	local off = c and math.mod(apart - c.apart + 2880, 1440);
+	local known = ComfyAtmosphereDB.clocks[realm];
+	if type(known) ~= "number" then	-- none, or what 0.70's first builds kept
+		known = nil;
+	end
 	timeShift = 0;
-	if off and (off <= 10 or off >= 1430) then
-		c.same = math.min(c.same + 1, 20);
-	elseif off and off >= 710 and off <= 730 then
-		c.other = math.min(c.other + 1, 20);
-	else	-- the first login here, or a clock that was moved (daylight saving, a journey)
-		ComfyAtmosphereDB.clocks[realm] = { apart = apart, same = 1, other = 0 };
+	if h >= 13 or h == 0 then
+		ComfyAtmosphereDB.clocks[realm] = apart;
 		return;
 	end
-	local lead = c.same - c.other;
-	if (off >= 710 and off <= 730 and lead >= 1) or ((off <= 10 or off >= 1430) and lead <= -2) then
+	-- Else the nearer of the two readings to what is known here; before that, to universal time.
+	local off = math.abs(math.mod(apart - (known or 0) + 2160, 1440) - 720);
+	if off > 360 then
 		timeShift = 12;
 		local _, state = TimeShown();
 		if not state or state == 0 then
