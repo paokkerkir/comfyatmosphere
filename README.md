@@ -138,7 +138,7 @@ If you keep Vulkan headers elsewhere, pass their include directory instead. The 
 [Original project](https://github.com/aloofbit/comfyatmosphere), [Upstream project](https://github.com/Ildourol/comfyatmosphere), [WoW-Clouds](https://github.com/Newmansk/WoW-Clouds) · [GPL-3.0 licence](LICENSE)
 
 
-Zone water, wave and cloud values, and the shared wind: [friends-graphics](https://github.com/kasperfriend/friends-graphics) by kasperfriend.
+Zone water, wave and cloud values, the shared wind, and the volumetric clouds' noise, shape and light: [friends-graphics](https://github.com/kasperfriend/friends-graphics) by kasperfriend, used with permission.
 
 Water Reflections and Headlights: lousymage ([18](https://github.com/aloofbit/comfyatmosphere/pull/18), [19](https://github.com/aloofbit/comfyatmosphere/pull/19)).
 

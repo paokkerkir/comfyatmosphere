@@ -578,7 +578,7 @@ bool FoliageBegin(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, INT base, U
             it->second = v;
     }
     const int kind = it->second.kind;
-    if (!kind)
+    if (!kind || kind == 5)
         return false;
     DWORD test = 0;
     dev->lpVtbl->GetRenderState(dev, D3DRS_ALPHATESTENABLE, &test);

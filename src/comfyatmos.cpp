@@ -615,6 +615,7 @@ namespace
 
     bool               g_worldEnded = false;    // the world finished drawing this frame
     void               ReportWaterMiss();       // below, with WaterKind
+    void               FountainRelease();       // below: the fountain pool's buffers
     const char*        g_worldEndWhy = "";      // what ended it, and after how many draws
     uint32_t           g_worldEndDraw = 0;
     std::unordered_set<void*> g_waterPs;        // the client's water pixel shaders (IsWaterDraw)
@@ -1235,6 +1236,7 @@ namespace
         TerrainShadeReset();
         GameGlowReset();
         WaterReset();
+        FountainRelease();
         GradeReset();
         AaReset();
         SunDotReset();
@@ -1448,6 +1450,7 @@ namespace
         TerrainShadeReset();
         GameGlowReset();
         WaterReset();
+        FountainRelease();
         GradeReset();
         AaReset();
         SunDotReset();
@@ -3652,6 +3655,111 @@ namespace
         return true;
     }
 
+    // The big fountain of Alah'Thalas (BE_FOUNTAIN01.M2) carries its pool in the model: a flat sheet of 24 triangles, 18.6
+    // yards round and 4 over its foot, which no rule for the client's water knows. Where the client draws that sheet, a disc
+    // of the form a building's water has is given to the water (2026-12-27, the owner: "default water at all angles").
+    // The client's own stays under it, as under all our water.
+    constexpr int kPoolRings = 6, kPoolSides = 40;
+    struct PoolVertex { float x, y, z, nx, ny, nz; DWORD c; float u, v; };
+    IDirect3DVertexBuffer9* g_poolVb = nullptr;
+    IDirect3DIndexBuffer9*  g_poolIb = nullptr;
+    void FountainRelease()
+    {
+        if (g_poolVb) { g_poolVb->lpVtbl->Release(g_poolVb); g_poolVb = nullptr; }
+        if (g_poolIb) { g_poolIb->lpVtbl->Release(g_poolIb); g_poolIb = nullptr; }
+    }
+    bool FountainBuffers(IDirect3DDevice9* dev)
+    {
+        if (g_poolVb && g_poolIb)
+            return true;
+        FountainRelease();
+        std::vector<PoolVertex> v{ { 0, 0, 0, 0, 0, 1, 0xFFFFFFFF, 0, 0 } };
+        std::vector<uint16_t> id;
+        for (int r = 1; r <= kPoolRings; ++r)
+            for (int s = 0; s < kPoolSides; ++s)
+            {
+                const float a = s * 6.2831853f / kPoolSides, q = 18.75f * r / kPoolRings;
+                v.push_back({ cosf(a) * q, sinf(a) * q, 0, 0, 0, 1, 0xFFFFFFFF, cosf(a) * q * 0.1f, sinf(a) * q * 0.1f });
+                const auto at = [&](int ring, int side) {
+                    return static_cast<uint16_t>(ring == 0 ? 0 : 1 + (ring - 1) * kPoolSides + side % kPoolSides);
+                };
+                id.insert(id.end(), { at(r - 1, s), at(r, s), at(r, s + 1) });
+                if (r > 1)
+                    id.insert(id.end(), { at(r - 1, s), at(r, s + 1), at(r - 1, s + 1) });
+            }
+        void* p = nullptr;
+        const UINT vs = static_cast<UINT>(v.size() * sizeof(PoolVertex)), is = static_cast<UINT>(id.size() * 2);
+        if (FAILED(dev->lpVtbl->CreateVertexBuffer(dev, vs, D3DUSAGE_WRITEONLY, 0x152, D3DPOOL_MANAGED, &g_poolVb, nullptr)) ||
+            FAILED(dev->lpVtbl->CreateIndexBuffer(dev, is, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_MANAGED, &g_poolIb, nullptr)) ||
+            FAILED(g_poolVb->lpVtbl->Lock(g_poolVb, 0, 0, &p, 0)))
+        {
+            FountainRelease();
+            return false;
+        }
+        memcpy(p, v.data(), vs);
+        g_poolVb->lpVtbl->Unlock(g_poolVb);
+        if (FAILED(g_poolIb->lpVtbl->Lock(g_poolIb, 0, 0, &p, 0)))
+        {
+            FountainRelease();
+            return false;
+        }
+        memcpy(p, id.data(), is);
+        g_poolIb->lpVtbl->Unlock(g_poolIb);
+        return true;
+    }
+
+    // At the client's draw of the sheet: true when it was given to the water, and drawn itself.
+    bool FountainPool(IDirect3DDevice9* dev, D3DPRIMITIVETYPE prim, INT bvi, UINT mvi, UINT nv, UINT si, UINT pc, HRESULT& hr)
+    {
+        if (pc != 24 || !g_vshader || g_inPass || g_skyPhase || g_worldEnded || !WaterWanted())
+            return false;
+        auto* d = dev->lpVtbl;
+        DWORD blend = 0;
+        d->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &blend);
+        float pos[3], cam[3];
+        if (!blend || !ShadowDrawPosition(dev, pos) || MapFoliageAt(pos, 1.5f) != 5 || !ClientCamera(cam) || !FountainBuffers(dev))
+            return false;
+        float row[4] = {};   // the model's first bone: as large as the map places it (0.69 there)
+        d->GetVertexShaderConstantF(dev, 31, row, 1);
+        const float size = sqrtf(row[0] * row[0] + row[1] * row[1] + row[2] * row[2]);
+        if (size < 0.1f || size > 10.0f)
+            return false;
+        static bool told = false;
+        if (!told)
+        {
+            told = true;
+            Log("water: the pool of the fountain at (%.1f %.1f %.1f) is ours", pos[0], pos[1], pos[2]);
+        }
+        D3DMATRIX w = {};
+        w._11 = w._22 = size;
+        w._33 = w._44 = 1.0f;
+        w._41 = pos[0] - cam[0]; w._42 = pos[1] - cam[1]; w._43 = pos[2] + 4.02f * size - cam[2];
+        WaterChunk chunk = { D3DPT_TRIANGLELIST, 0, 0, 1 + kPoolRings * kPoolSides, 0, (kPoolRings * 2 - 1) * kPoolSides,
+                             &w, &g_viewAll, &g_projAll, true };
+        g_inPass = true;
+        WaterBeforeDraw(dev, chunk);
+        hr = FwdIdx(dev, prim, bvi, mvi, nv, si, pc);
+        IDirect3DVertexBuffer9* vb = nullptr;
+        IDirect3DIndexBuffer9* ib = nullptr;
+        IDirect3DVertexDeclaration9* decl = nullptr;
+        UINT off = 0, stride = 0;
+        d->GetStreamSource(dev, 0, &vb, &off, &stride);
+        d->GetIndices(dev, &ib);
+        d->GetVertexDeclaration(dev, &decl);
+        d->SetStreamSource(dev, 0, g_poolVb, 0, sizeof(PoolVertex));
+        d->SetIndices(dev, g_poolIb);
+        d->SetFVF(dev, 0x152);
+        WaterAfterDraw(dev, chunk, g_oDrawIdxPrim);
+        d->SetStreamSource(dev, 0, vb, off, stride);
+        d->SetIndices(dev, ib);
+        d->SetVertexDeclaration(dev, decl);
+        if (vb) vb->lpVtbl->Release(vb);
+        if (ib) ib->lpVtbl->Release(ib);
+        if (decl) decl->lpVtbl->Release(decl);
+        g_inPass = false;
+        return true;
+    }
+
     HRESULT STDMETHODCALLTYPE hkDrawIndexedPrimitive(IDirect3DDevice9* dev, D3DPRIMITIVETYPE prim, INT bvi,
                                                      UINT mvi, UINT nv, UINT si, UINT pc)
     {
@@ -3866,6 +3974,9 @@ namespace
         if (g_vshader && !g_inPass && !g_skyPhase && !g_worldEnded)
         {
             const auto vs = static_cast<IDirect3DVertexShader9*>(g_vshader);
+            HRESULT pool = S_OK;
+            if (FountainPool(dev, prim, bvi, mvi, nv, si, pc, pool))
+                return pool;
             if (FoliageBegin(dev, vs, bvi, si, pc, g_oSetVS, g_oSetVSConstF))
             {
                 const HRESULT hr = FwdIdx(dev, prim, bvi, mvi, nv, si, pc);

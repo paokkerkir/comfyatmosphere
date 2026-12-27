@@ -463,9 +463,15 @@ namespace
             const size_t dot = name.find_last_of('.');
             if (dot != std::string::npos)
                 name.erase(dot);   // X.MDX and X.M2 are one model
+            const int kind = FoliageKind(name);
+            if (kind == 5 && !bigOnly)   // a full tile lists what casts, and the fountain is not in it
+            {
+                m.fPos.insert(m.fPos.end(), pos, pos + 3);
+                m.fKind.push_back(5);
+            }
             if (bigOnly)
             {
-                if (const int kind = FoliageKind(name))
+                if (kind)
                 {
                     m.fPos.insert(m.fPos.end(), pos, pos + 3);
                     m.fKind.push_back(static_cast<uint8_t>(kind));
@@ -1415,6 +1421,8 @@ namespace
         if (has({ "STUMP", "LOG", "HUT", "ROOT", "VINE", "LILY", "HOUSE", "SPINE", "PLANTER", "PLANTATION", "FALLEN",
                   "STREET", "POTTED", "BURNT", "XMAS" }))
             return 0;
+        if (has({ "BE_FOUNTAIN01" }))
+            return 5;   // not foliage: its pool is drawn as water (FountainPool, comfyatmos.cpp)
         if (has({ "PALM" }))
             return 3;
         if (has({ "FERN" }))

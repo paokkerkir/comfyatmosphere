@@ -14,7 +14,7 @@ struct FogSettings
 {
     bool  spells = true;         // the fog on spells, flames and smoke at their own distance (Fog on Spells, 2026-12-27). airfog.cpp
     bool  enabled     = true;
-    float density     = 0.0015f;   // fog per yard at the ground: 0.0015 lets through 74% of what is 200 yards away
+    float density     = 0.0025f;   // fog per yard at the ground: 0.0015 lets through 74% of what is 200 yards away
     float height      = 25.0f;     // yards: the fog thins by e (2.7 times) every this many yards up
     float groundRadius = 150.0f;   // yards around you the ground under the fog is averaged over (the map files)
     float reach       = 200.0f;    // yards: how far a line of sight gathers fog; it fades out over the last 40%
@@ -532,7 +532,7 @@ struct RaysSettings
 struct SkySettings
 {
     bool clouds     = true;    // our cloud layer (clouds.cpp) in place of the game's. false: no clouds at all
-    bool hideOriginalClouds = true; // Hide the native layer while atmosphere effects are active.
+    bool hideOriginalClouds = false; // Hide the native layer while atmosphere effects are active.
     bool gameClouds = false;   // true: the game's own cloud layer instead of ours (for comparison)
     bool hideRainStreaks = false;   // the game's rain streaks left out, for debugging the weather (2026-10-11)
     bool hideRainClouds = false;    // the game's grey puffs drawn over everything in rain left out (2026-10-11)
@@ -616,7 +616,7 @@ struct CloudSettings
     int   debug      = 0;       // 1 = red the shapes, blue the layer; 2 = the whole sky flat white (2026-10-11)
 
     // --- WoW-Clouds ported options ---
-    int   style      = 0;       // 0 = ComfyAtmosphere (Cumulus + Shapes), 1 = WoW-Clouds (BotW 3-Tone Procedural)
+    int   style      = 2;       // 0 = ComfyAtmosphere (Cumulus + Shapes), 1 = WoW-Clouds (BotW 3-Tone Procedural)
     // Style 2, the volumetric clouds (cloudvolume.cpp); cover, softness, size, speed, puffiness and the rest are style 0's.
     float volThickness = 1.0f;  // 0.3..3: how tall they are (Cloud Height)
     float volOpacity = 0.95f;   // 0..1 (Cloud Opacity)
@@ -741,7 +741,7 @@ struct WaterSettings
     // sky it shows (2026-10-07). 0: none.
     float sunset    = 1.0f;
     float reflection = 0.15f;    // 0..1: how much of the sky the water shows at a glancing look
-    float objects    = 0.8f;     // 0..1: Water Reflections, what stands on the screen mirrored in the water (2026-11-22)
+    float objects    = 0.6f;     // 0..1: Water Reflections, what stands on the screen mirrored in the water (2026-11-22)
     float objectsReach = 400.0f; // yards the mirrored line of sight is followed
     bool  objectsDebug = false;  // the water red where the reflections met something, blue where not
     DWORD skyColor  = 0x5A9AD8;  // the sky high up, as the water reflects it; the horizon is the game's fog colour
@@ -778,9 +778,9 @@ struct WaterSettings
     float swash     = 0.6f;      // above 0: the water runs up the beach and back (Swash, on or off)
     // How far up the shore it goes (Swash Height): yards of height at most, and up a gentle beach 5 times that
     // along the ground. One value since 2026-10-05: swashRun (1.5) and this (0.3) were two limits on one thing.
-    float swashHeight = 0.05f;   // the owner's (2026-10-05); 0.3 until then
+    float swashHeight = 0.15f;   // the owner's (2026-10-05); 0.3 until then
     float swashLength = 90.0f;   // yards along the shore one surge spans (Swash Length): lower, more and shorter
-    float swashSpeed  = 0.3f;    // how fast the surges come (Swash Speed): 1 is one every 11.4 s
+    float swashSpeed  = 0.7f;    // how fast the surges come (Swash Speed): 1 is one every 11.4 s
     float wake      = 0.85f;     // 0..1: the wake behind anyone moving through the water (Wake)
     float cover     = 0.5f;      // 0..1: how much the water covers a body in it (Underwater Cover)
     float refraction = 0.125f;   // yards: how far the waves bend what lies under the water (Underwater Distortion:
@@ -855,7 +855,7 @@ struct HeadlightSettings
 struct GrassSettings
 {
     bool  enabled         = true;   // the Grass box
-    float scale           = 2.0f;   // 0..5: the wind's strength; the parting does not follow it (Grass Wind)
+    float scale           = 1.6f;   // 0..5: the wind's strength; the parting does not follow it (Grass Wind)
     float directionDeg    = 45.0f;  // the wind's heading in the world's x-y plane, degrees (Grass Wind Direction)
     float speed           = 3.0f;   // yards a second the waves travel (Grass Wave Speed)
     float amplitude       = 0.060f; // yards the first wave sways a blade's tip
