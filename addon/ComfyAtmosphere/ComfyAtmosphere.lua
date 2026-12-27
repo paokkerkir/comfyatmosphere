@@ -2825,9 +2825,51 @@ end
 
 -- "0" and the server's hour, for Server time. The client counts on from the last hour written, so the DLL writes
 -- this one back. GetGameTime gives the server's time also while ours shows.
-local function TimeOff()
+local timeShift = 0;	-- hours: 12 when the login gave the hour on a 12-hour clock (TimeCheckLogin)
+local function ServerTime()
 	local h, m = GetGameTime();
+	return math.mod(h + timeShift, 24), m;
+end
+local function TimeOff()
+	local h, m = ServerTime();
 	return "0 " .. string.format("%.4f", h + m / 60);
+end
+
+-- Some logins give the server's hour 12 hours off (11:48 for 23:48) until the next one (2026-12-27). The server's clock
+-- keeps its distance to the computer's, so each login votes for the distance it saw, per realm, and one that is 12 hours
+-- from what most of them said is put right. With no clear majority nothing is changed.
+function ComfyAtmosphereCheckClock()
+	if not (date and GetGameTime and HasCVar("comfyTimeSet")) then
+		return;
+	end
+	local h, m = GetGameTime();
+	local now = date("*t");
+	if not (h and m and now and now.hour) then
+		return;
+	end
+	local apart = math.mod((h * 60 + m) - (now.hour * 60 + now.min) + 2880, 1440);
+	ComfyAtmosphereDB = ComfyAtmosphereDB or {};
+	ComfyAtmosphereDB.clocks = ComfyAtmosphereDB.clocks or {};
+	local realm = GetRealmName and GetRealmName() or "?";
+	local c = ComfyAtmosphereDB.clocks[realm];
+	local off = c and math.mod(apart - c.apart + 2880, 1440);
+	timeShift = 0;
+	if off and (off <= 10 or off >= 1430) then
+		c.same = math.min(c.same + 1, 20);
+	elseif off and off >= 710 and off <= 730 then
+		c.other = math.min(c.other + 1, 20);
+	else	-- the first login here, or a clock that was moved (daylight saving, a journey)
+		ComfyAtmosphereDB.clocks[realm] = { apart = apart, same = 1, other = 0 };
+		return;
+	end
+	local lead = c.same - c.other;
+	if (off >= 710 and off <= 730 and lead >= 1) or ((off <= 10 or off >= 1430) and lead <= -2) then
+		timeShift = 12;
+		local _, state = TimeShown();
+		if not state or state == 0 then
+			TimeSend("lock", TimeOff());
+		end
+	end
 end
 
 -- A held key steps the time as Ctrl+PageUp does: one step at once, then after 0.35 s one every 0.03 s. With
@@ -2886,7 +2928,7 @@ local function TimeSectionRefresh()
 	if not hour then
 		text:SetText("Waiting for comfyatmos.dll");
 	elseif state == 0 then
-		local h, m = GetGameTime();
+		local h, m = ServerTime();
 		text:SetText("Server time: " .. string.format("%02d:%02d", h, m));
 	elseif state == 1 then
 		text:SetText("Fixed hour: " .. TimeText(hour));
@@ -3131,6 +3173,25 @@ for _, setting in ipairs({
 end
 
 for _, setting in ipairs({
+    { "Height", "Cloud Height", "How tall the clouds are, in percent.", 30, 300, 10 },
+    { "Solid", "Cloud Opacity", "How much of the sky a thick cloud hides, in percent.", 0, 100, 5 },
+    { "Fine", "Fine Detail", "The small billows and torn edges, in percent.", 0, 200, 10 },
+    { "Bright", "Cloud Brightness", "How bright the clouds are, in percent.", 30, 200, 5 },
+    { "Shading", "Cloud Shading", "How dark the side away from the sun is, in percent.", 20, 250, 10 },
+    { "SkyTint", "Sky Tint", "How much of the sky's colour the shaded side takes, in percent.", 0, 100, 5 },
+    { "Glow", "Sun Glow", "How brightly the clouds shine toward the sun or the moon, in percent.", 0, 300, 10 },
+    { "Fade", "Horizon Fade", "How high over the horizon the clouds fade, in percent.", 0, 400, 10 },
+    { "DayClear", "Clear-Day Transparency", "How much more transparent the clouds are on a clear day, in percent.", 0, 100, 5 },
+    { "Storm", "Storm Darkness", "How dark rain makes the clouds, in percent.", 0, 200, 10 },
+}) do
+    table.insert(ENTRIES, {
+        cvar = "comfyCloud" .. setting[1], name = setting[2], desc = setting[3], type = "slider", numberLabels = 1,
+        minval = setting[4], maxval = setting[5], step = setting[6],
+        dependency = { "comfyClouds", "1", "comfyCloudStyle", "2" },
+    });
+end
+
+for _, setting in ipairs({
     { "comfyZoneWater", "Zone Water", "The water takes the zone's own colour and clarity: murky swamps, clear mountain lakes. Zones without their own, such as Turtle WoW's, keep the sky's colour until you tune them below." },
     { "comfyZoneWaterStrength", "Zone Water Strength", "How much of the zone's colour and clarity the water takes, in percent.", "comfyZoneWater", 100, 5 },
     { "comfyZoneWaves", "Zone Waves", "Calm ponds inland, rough water on open coasts. Multiplies Wave Height and the open water's foam." },
@@ -3140,8 +3201,12 @@ for _, setting in ipairs({
     { "comfyClimate", "Climate", "Each zone has its warmth and moisture, moved by height, water, the hour and rain. Dry air is clear with few clouds, damp air foggy." },
     { "comfyClimateStrength", "Climate Strength", "How far the climate moves the fog, the haze and the clouds, in percent.", "comfyClimate", 200, 10 },
     { "comfyClimateCoast", "Land and Sea Wind", "By day the wind comes in from the sea, at night it blows out to it. Ridges have more wind, valleys less. Needs Shared Wind." },
-    { "comfyTrees", "Swaying Trees", "Trees and bushes bend with the wind and their leaves flutter." },
-    { "comfyTreeSway", "Tree Sway", "How far they bend, in percent.", "comfyTrees", 300, 10 },
+    { "comfyZoneWind", "Zone Wind", "Each zone has its own share of the wind: calm woods and bogs, windy coasts and passes. Needs Shared Wind." },
+    { "comfyTrees", "Moving Trees", "Trees and bushes move with the wind, each part with its own slider below. A few trees also have the game's own motion, which stays." },
+    { "comfyTreeSway", "Tree Sway", "How far trees bend in the wind, in percent. 0 keeps them still.", "comfyTrees", 300, 10 },
+    { "comfyBushSway", "Bush Sway", "How far bushes and ferns bend in the wind, in percent. 0 keeps them still.", "comfyTrees", 300, 10 },
+    { "comfyLeafFlutter", "Leaf Flutter", "How much the leaves of trees and bushes flutter, in percent. 0 keeps them still.", "comfyTrees", 300, 10 },
+    { "comfyLeafContact", "Leaves Give Way", "How far bushes and low leaves move out of your way as you walk through, in percent. 0 turns it off.", "comfyTrees", 200, 10 },
     { "comfyLeaves", "Leafier Trees", "Finer leaves on trees and bushes, with the gaps between them filled. Each texture is painted once, in the background." },
     { "comfyLeafFill", "Leaf Fill", "How much of the gaps between the leaves is closed, in percent. A change paints them again.", "comfyLeaves", 100, 10 },
     { "comfyCloudShade", "Cloud Shadows", "The clouds' shade moves over the land." },
@@ -3185,8 +3250,13 @@ WINDOW_VALUE_TEXT.comfyCloudColorSource = {
 
 local CLOUD_SHARED = { "comfyClouds", "comfyCloudStyle", "comfyCloudHideOriginal", "comfyCloudRenderScale" };
 -- The Cumulus controls the Volumetric style takes too.
-local CLOUD_VOLUMETRIC = { comfyCloudSpeed = true, comfyCloudCover = true, comfyCloudSoftness = true, comfyCloudScale = true, comfyCloudLayerSoftness = true };
+local CLOUD_VOLUMETRIC = { comfyCloudSpeed = true, comfyCloudCover = true, comfyCloudSoftness = true, comfyCloudScale = true, comfyCloudLayerSoftness = true,
+	comfyCloudPuffiness = true, comfyCloudReshape = true, comfyCloudTransition = true, comfyCloudCelShading = true, comfyCloudBandSoftness = true };
 local CLOUD_GROUPS = {
+	{ title = "Volumetric", controls = { "comfyCloudSpeed", "comfyCloudCover", "comfyCloudScale", "comfyCloudHeight", "comfyCloudPuffiness",
+	  "comfyCloudFine", "comfyCloudSoftness", "comfyCloudLayerSoftness", "comfyCloudReshape", "comfyCloudSolid", "comfyCloudTransition" }, style = "2" },
+	{ title = "Volumetric Light", controls = { "comfyCloudBright", "comfyCloudShading", "comfyCloudSkyTint", "comfyCloudGlow", "comfyCloudFade",
+	  "comfyCloudDayClear", "comfyCloudStorm", "comfyCloudCelShading", "comfyCloudBandSoftness" }, style = "2" },
 	{ title = "Cumulus", controls = { "comfyCloudSpeed", "comfyCloudCover", "comfyCloudSoftness", "comfyCloudDome",
 	  "comfyCloudCelShading", "comfyCloudBandSoftness", "comfyCloudPuffiness", "comfyCloudScale",
 	  "comfyCloudLayerSoftness", "comfyCloudReshape", "comfyCloudTransition" }, style = "0" },
@@ -3238,15 +3308,15 @@ local WINDOW_SECTIONS = {
 	             "comfyNightStrength", "comfyNightDusk", "comfyNightDawn", "comfyNightFade" } },
 	{ "Clouds", {} },
 	{ "Color", { "comfyColor", "comfyDaySaturation", "comfyNightSaturation", "comfyGameGlow" } },
-	{ "Grass", { "comfyGrass", "comfyGrassWind", "comfyGrassSpeed", "comfyGrassWaveLength", "comfyGrassWindDir",
-	             "comfyGrassLean", "comfyGrassParting", "comfyGrassPartingRadius", "frillDensity" } },
+	{ "Foliage", { "comfyGrass", "comfyGrassWind", "comfyGrassSpeed", "comfyGrassWaveLength", "comfyGrassWindDir",
+	             "comfyGrassLean", "comfyGrassParting", "comfyGrassPartingRadius", "frillDensity",
+	             "comfyTrees", "comfyTreeSway", "comfyBushSway", "comfyLeafFlutter", "comfyLeafContact", "comfyLeaves", "comfyLeafFill" } },
 	{ "Zones", { "comfyZoneWater", "comfyZoneWaterStrength", "comfyZoneWaves", "comfyZoneClouds", "comfyZoneGrade", "comfyZoneGradeStrength",
 	             "comfyClimate", "comfyClimateStrength", "comfyClimateCoast",
-	             "comfyTrees", "comfyTreeSway", "comfyLeaves", "comfyLeafFill",
 	             "comfyCloudShade", "comfyCloudShadeStrength", "comfyFarHaze", "comfyFarHazeStrength",
 	             "comfyWetGround", "comfyWetness", "comfyPuddles", "comfyWetLights",
 	             "comfyDaylight", "comfyDaylightStrength",
-	             "comfyWind", "comfyWindStrength", "comfyWindGusts", "comfyWindStorms" } },
+	             "comfyWind", "comfyWindStrength", "comfyZoneWind", "comfyWindGusts", "comfyWindStorms" } },
 	{ "Water", { "comfyWater", "comfyNaturalWater", "comfyRealRipples", "comfyUnderwater", "comfyUnderwaterStrength", "comfyUnderwaterCaustics", "comfyWaterZoneSaturation", "comfyWaterSunset", "comfyWaterBright", "comfyWaterClarity", "comfyWaterReflect", "comfyWaterObjects", "comfyWaterBend", "comfyWaterCover", "comfyWaterFoam", "comfyWaterFoamDrawn", "comfyWaterFoamSize", "comfyWaterFoamReach", "comfyWaterFoamEdge", "comfyWaterWakeFoam", "comfyWaterShipWake", "comfyWaterShipForward", "comfyWaterShipDepth", "comfyWaterLakeSwash", "comfyWaterLakeFoam", "comfyWaterLakeWaves", "comfyWaterRain", "comfyWaterObjectFoam", "comfyWaterObjectFoamWidth", "comfyWaterOpenFoam", "comfyWaterOpenFoamAmount", "comfyWaterSwash", "comfyWaterSwashHeight", "comfyWaterSwashLength", "comfyWaterSwashSpeed", "comfyWaterWetSand", "comfyWaterWetSandDistance", "comfyWaterWake", "comfyWaterRippleDepth", "comfyWaterRippleMoving", "comfyWaterRippleSpread", "comfyWaterRippleSpreadMoving", "comfyWaterJumpRipple",
 	             "comfyWaterEdge", "comfyWaterEdgeWidth",
 	             "comfyWaterGlint", "comfyWaterMoonGlint", "comfyWaterGlintSize",
@@ -3649,6 +3719,7 @@ zoneEditor.lookFields = {
 	{ "Fog %", "Times the fog this climate gives." },
 	{ "Haze %", "Times the haze over far hills." },
 	{ "Saturation %", "Times the view's colour strength." },
+	{ "Wind %", "Times Wind Strength here. 50 is a sheltered wood, 150 a high pass. Needs Shared Wind and Zone Wind." },
 };
 
 zoneEditor.LookSwatch = function(field)
@@ -3789,7 +3860,7 @@ zoneEditor.LookReply = function(reply)
 		look.reset:Disable();
 		return true, true;
 	end
-	local _, _, zone, values, name = string.find(reply, "^zone%-look (%d+) (%w+ %w+ %w+ %w+ %w+" .. string.rep(" %d+", 13) .. ") (.+)$");
+	local _, _, zone, values, name = string.find(reply, "^zone%-look (%d+) (%w+ %w+ %w+ %w+ %w+" .. string.rep(" %d+", 14) .. ") (.+)$");
 	if not zone then
 		return false;
 	end
@@ -3893,7 +3964,7 @@ local function CloudSectionBuild(content, scroll, Add, entryByCvar)
 					group.stylizedShape:Hide();
 				end
 			end
-			if height > 0 and (not group.style or style == group.style or (style == "2" and group.style == "0")) then
+			if height > 0 and (not group.style or style == group.style) then
 				group.header:SetPoint("TOPLEFT", content, "TOPLEFT", 4, y);
 				group.header:SetText((group.open and "- " or "+ ") .. group.title);
 				group.header:Show();
@@ -5327,12 +5398,19 @@ end
 local syncFrame = CreateFrame("Frame");
 syncFrame:Hide();
 local syncWait = 0;
+local clockWait = 5;	-- seconds in the world before the login's hour is looked at
 syncFrame:SetScript("OnUpdate", function()
 	syncWait = syncWait - arg1;
 	if syncWait > 0 then
 		return;
 	end
 	syncWait = 0.5;
+	if clockWait > 0 then
+		clockWait = clockWait - 0.5;
+		if clockWait <= 0 then
+			ComfyAtmosphereCheckClock();
+		end
+	end
 	SyncUnitShadow(false);
 	SyncMapShadows(false);
 	ComfyAtmosphereSyncDead(false);

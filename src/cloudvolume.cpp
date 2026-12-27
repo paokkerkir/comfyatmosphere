@@ -9,9 +9,10 @@
 //
 // The shape: the cover is the noise the cumulus style reads, at the same sizes and wind, so the shade on the land
 // (land.cpp) is these clouds'. Where the noise stands over the threshold a column rises from a flat base, higher the more
-// it stands over it, and round puffs from a small 3D noise carve its sides and top. The bright rim toward the sun and the
-// erosion of the edges about the detail's mean when drawn follow WarcraftXL's clouds by iThorgrim, by way of the Benilla
-// forks.
+// it stands over it, and puffs of three sizes from a small 3D noise carve it: round and firm at its top, torn to wisps at
+// its foot. The light: what the sun's way through the cloud leaves, with the light that was scattered on the way (three
+// sums of Beer's law), a dark foot under a thick cloud, and more of it when looking toward the sun. The erosion of the
+// edges about the detail's mean when drawn follows WarcraftXL's clouds by iThorgrim, by way of the Benilla forks.
 #define CINTERFACE
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -21,6 +22,7 @@
 #include <d3d9.h>
 
 #include "cloudvolume.h"
+#include "cloudnoise.h"
 #include "clouds.h"
 #include "common.h"
 #include "config.h"
@@ -35,36 +37,61 @@
 
 namespace
 {
-    constexpr int kMap = 1536, kSide = 8, kTiles = kSide * kSide, kTile = kMap / kSide;
+    constexpr int kMap = 2048, kSide = 8, kTiles = kSide * kSide, kTile = kMap / kSide;
 
     const char* kMarchHlsl = R"HLSL(
-sampler2D sNoise : register(s0);
-sampler3D sPuffs : register(s1);  // tiling: r round puffs at three sizes, g finer ones
+// The field and its light follow friends-graphics' VolumetricClouds.cpp (kasperfriend, with permission).
+sampler2D sNoise  : register(s0);
+sampler3D sShape  : register(s1);
+sampler3D sDetail : register(s2);
 float4 gL0  : register(c0);    // the billows' and the cover's layers: xy offset, z 1 / size
 float4 gL1  : register(c1);
 float4 gL3  : register(c2);
-float4 gC   : register(c3);    // the base's height, the layer's thickness, the cover, 1 / the edge
-float4 gSun : register(c4);    // to the sun
-float4 gP3  : register(c5);    // the puffs: xy the offset, z 1 / their period in yards
-float Column(float2 p, float lod)
+float4 gC   : register(c3);    // the base's height, the layer's thickness, the cover, the silver edge toward the sun
+float4 gSun : register(c4);    // to the sun, w the powder
+float4 gS   : register(c5);    // the shape: xy offset, z 1 / its size, w the height's
+float4 gD   : register(c6);    // the detail: xy offset, z 1 / its size, w how deep it carves
+float4 gX   : register(c7);    // x the extinction a yard, y the light's share of it, z how round they are, w the light's step
+float Cover(float2 p, out float big)
 {
-    float a = tex2Dlod(sNoise, float4(p * gL0.z + gL0.xy, 0, lod)).r;
-    float b = tex2Dlod(sNoise, float4(p * gL1.z + gL1.xy, 0, lod)).g;
-    float big = tex2Dlod(sNoise, float4(p * gL3.z + gL3.xy, 0, 0)).a;
+    float a = tex2Dlod(sNoise, float4(p * gL0.z + gL0.xy, 0, 4.5)).r;
+    float b = tex2Dlod(sNoise, float4(p * gL1.z + gL1.xy, 0, 4.5)).g;
+    big = tex2Dlod(sNoise, float4(p * gL3.z + gL3.xy, 0, 1.0)).a;
     float over = a * 0.62 + b * 0.38 - (1.0 - max(0.0, gC.z + (big - 0.5) * 0.6));
-    return saturate(over * 1.7);            // 0..1: how far inside the cover it is
+    return saturate(over * 3.0 + 0.36);
 }
-float Density(float2 p, float h, float col)
+// A flat sheet, a cumulus with a flat foot and a round top, a tower.
+float Gradient(float h, float type)
 {
-    // A dome over the cover: thick in its middle, thin at its rim, flat below. The puffs carve it, more so high up.
-    float3 q = float3(p * gP3.z + gP3.xy, h * gC.y * gP3.z);
-    float  puff = tex3Dlod(sPuffs, float4(q, 0)).r;
-    float  fine = tex3Dlod(sPuffs, float4(q * 3.7, 0)).g;
-    float  top = sqrt(col);
-    float  d = saturate(col * 2.2) * smoothstep(0.0, 0.14, h) * (1.0 - smoothstep(top * 0.35, top * 1.05 + 0.05, h));
-    float  bite = (1.0 - puff) * lerp(0.62, 0.92, saturate(h * 1.5)) + (1.0 - fine) * 0.14;
-    return saturate((d - bite) / max(1.0 - bite, 0.15) * 1.5);
+    float stratus = saturate(h * 14.2857) * saturate((0.32 - h) * 8.3333);
+    float cumulus = saturate((h - 0.03) * 7.0) * saturate((0.96 - h) * 2.6316);
+    float tower   = saturate((h - 0.03) * 7.1429) * saturate((1.0 - h) * 5.5556);
+    return stratus * saturate(1.0 - type * 2.0) + cumulus * saturate(1.0 - abs(type - 0.5) * 2.0) + tower * saturate(type * 2.0 - 1.0);
 }
+float Density(float2 p, float h, float erosion)
+{
+    float big;
+    float cov = Cover(p, big);
+    float g = Gradient(h, saturate(0.22 + 0.55 * big * cov + gX.z * 0.25));
+    [branch] if (cov * g <= 0.0)
+        return 0.0;
+    float4 s = tex3Dlod(sShape, float4(p * gS.z + gS.xy, h * gS.w, 0));
+    float  fbm = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
+    float  d = saturate((s.r - fbm + 1.0) / max(2.0 - fbm, 1e-4)) * g;
+    d = saturate((d - 1.0 + cov) / max(cov, 1e-4)) * (0.45 + 0.55 * cov);
+    [branch] if (d <= 0.0)
+        return 0.0;
+    [branch] if (erosion > 0.0)
+    {
+        // Shreds at the foot, billows at the top; the inside stays whole.
+        float3 n = tex3Dlod(sDetail, float4(p * gD.z + gD.xy, h * gC.y * gD.z, 0)).rgb;
+        float  f = n.r * 0.625 + n.g * 0.25 + n.b * 0.125;
+        float  eroded = saturate((d - lerp(1.0 - f, f, saturate(h * 4.0)) * erosion * (1.0 - d * 0.7)) / max(1.0 - erosion, 0.08));
+        d = lerp(d, eroded, saturate(h * 10.0));
+    }
+    return d * lerp(0.45, 1.25, saturate(h * 1.4)) * gX.x;
+}
+float HG(float c, float g) { return (1.0 - g * g) * pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), -1.5); }
 float4 main(float2 uv : TEXCOORD0) : COLOR
 {
     float2 q = uv * 2.0 - 1.0;
@@ -73,49 +100,61 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         return 0.0;
     float3 dir = float3(2.0 * q, 1.0 - r2) / (1.0 + r2);
     float  dz  = max(dir.z + 0.045, 0.045);   // the layer bends down to the horizon
-    float  t0  = gC.x / dz, t1 = (gC.x + gC.y) / dz;
-    t1 = min(t1, t0 + gC.y * 5.0);
-    const int N = 44;
-    float  stp = (t1 - t0) / N;
-    float  jit = 0.5 + 0.22 * (frac(52.9829189 * frac(dot(uv * 1536.0, float2(0.06711056, 0.00583715)))) - 0.5);
-    float  trans = 1.0, light = 0.0, high = 0.0, seen = 0.0, dist = 0.0;
-    float3 ss = gSun.xyz / max(gSun.z, 0.25) * (gC.y * 0.16);
-    [loop] for (int i = 0; i < N; ++i)
+    float  t = gC.x / dz, end = min((gC.x + gC.y) / dz, t + gC.y * 7.0);
+    const float start = t;
+    float  c = dot(dir, gSun.xyz);
+    float  one = min(lerp(HG(c, 0.78), HG(c, -0.32), 0.35) + gC.w * pow(saturate(c), 24.0), 6.0);
+    float3 phase = float3(one, lerp(1.0, one, 0.55), lerp(1.0, one, 0.3025));
+    const float N = 96.0;
+    float  least = max(gC.y / 60.0, (end - t) / (N * 0.8));
+    t += (0.5 + (frac(52.9829189 * frac(dot(uv * 2048.0, float2(0.06711056, 0.00583715)))) - 0.5) * 0.25) * least;
+    float  trans = 1.0, light = 0.0, high = 0.0, dist = 0.0, mode = -1.0;   // mode < 0: long steps, looking for a cloud
+    [loop] for (int i = 0; i < 96; ++i)
     {
-        float t = t0 + (i + jit) * stp;
-        float h = (t * dz - gC.x) / gC.y;
+        [branch] if (t >= end || trans < 0.01)
+            break;
+        float  stp = min(least, end - t);
         float2 p = dir.xy * t;
-        [branch] if (trans > 0.02)
+        float  h = saturate((t * dz - gC.x) / gC.y);
+        float  den = Density(p, h, mode < 0.0 ? 0.0 : gD.w);
+        [branch] if (mode < 0.0)
         {
-            float col = Column(p, 3.0);
-            [branch] if (col > 0.0 && h < sqrt(col) + 0.08)
+            [flatten] if (den > 0.0) { mode = 0.0; t = max(start, t - stp * 2.0); }
+            else t += stp * 2.0;
+        }
+        else
+        {
+            [branch] if (den <= 0.0)
             {
-                float den = Density(p, h, col);
-                [branch] if (den > 0.003)
-                {
-                    float through = 0.0;
-                    [unroll] for (int k = 1; k <= 4; ++k)
-                    {
-                        float3 o = ss * (k * k * 0.42);
-                        float  hh = h + o.z / gC.y;
-                        float  cc = Column(p + o.xy, 3.0);
-                        float  pf = tex3Dlod(sPuffs, float4((p + o.xy) * gP3.z + gP3.xy, hh * gC.y * gP3.z, 0)).r;
-                        through += saturate((saturate(cc * 2.2) * (1.0 - smoothstep(sqrt(cc) * 0.35, sqrt(cc) * 1.05 + 0.05, hh)) - (1.0 - pf) * 0.8) * 2.5) *
-                                   (0.35 + 0.35 * k);
-                    }
-                    float sunny = max(exp(-1.35 * through), 0.55 * exp(-0.35 * through));
-                    float a = 1.0 - exp(-den * stp * 0.018);
-                    light += trans * a * sunny;
-                    high  += trans * a * saturate(h * 1.3 + 0.15);
-                    dist  += trans * a * t;
-                    seen  += trans * a;
-                    trans *= 1.0 - a;
-                }
+                mode += 1.0;
+                [flatten] if (mode > 5.0) mode = -1.0;
             }
+            else
+            {
+                mode = 0.0;
+                float tau = 0.0;
+                [loop] for (int j = 0; j < 6; ++j)
+                {
+                    float last = j > 4 ? 1.0 : 0.0;   // the last far off: a tower there shades too
+                    float3 o = gSun.xyz * (gX.w * (last > 0.5 ? 11.0 : j + 0.5));
+                    float  hh = h + o.z / gC.y;
+                    [branch] if (hh < 1.0)
+                        tau += Density(p + o.xy, hh, 0.0) * (1.0 + 2.0 * last);
+                }
+                tau *= gX.w * gX.y;
+                float energy = phase.x * exp(-tau) + 0.92 * phase.y * exp(-tau * 0.6) + 0.8464 * phase.z * exp(-tau * 0.36);
+                energy *= lerp(1.0, 1.0 - exp(-den * 18.0 / gX.x * 0.022), gSun.w * saturate(c * 0.5 + 0.5));
+                float a = trans * (1.0 - exp(-den * stp));
+                light += a * energy;
+                high  += a * pow(h, 0.7);
+                dist  += a * t;
+                trans -= a;
+            }
+            t += stp;
         }
     }
-    float k = 1.0 / max(seen, 1e-4);
-    return float4(light * k, high * k, saturate(dist * k / 20000.0), saturate(seen * 1.02));
+    float seen = 1.0 - trans, k = 1.0 / max(seen, 1e-4);
+    return float4(sqrt(saturate(light * k * 0.25)), high * k, saturate(dist * k / 60000.0), saturate(seen * 1.01));
 }
 )HLSL";
 
@@ -133,6 +172,15 @@ float4 gShade : register(c6);   // w the rain
 float4 gHaze  : register(c7);   // the horizon's colour, w 1 / the yards
 float4 gMove  : register(c8);   // what the wind has moved each map since, yards over the base's height
 float4 gM     : register(c9);   // x the horizon's sine, y 1 / the detail's size (over the height), zw its offset
+float4 gStyle : register(c10);  // x the glow toward the sun, y the shading's strength, z cel shading, w its bands' softness
+float4 gSoft  : register(c11);  // x how soft the edges are, y the storm's darkness
+// The map is larger on the screen than its texels, each marched from its own place: four taps smooth both.
+float4 Soft(sampler2D s, float2 u)
+{
+    const float o = 0.7 / 2048.0;
+    return (tex2Dlod(s, float4(u + float2(-o, -o * 0.4), 0, 0)) + tex2Dlod(s, float4(u + float2(o * 0.4, -o), 0, 0))
+          + tex2Dlod(s, float4(u + float2(o, o * 0.4), 0, 0)) + tex2Dlod(s, float4(u + float2(-o * 0.4, o), 0, 0))) * 0.25;
+}
 float4 Map(sampler2D s, float2 p)
 {
     // p: the point on the layer's base over its height; back to the direction it is seen in, and to the map.
@@ -156,25 +204,23 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     float2 mv = near / (1.0 + d.z) * dz;
     float2 ua = (q + (gMove.xy - d.xy * dot(gMove.xy, d.xy) * 0.5) * mv) * 0.5 + 0.5;
     float2 ub = (q + (gMove.zw - d.xy * dot(gMove.zw, d.xy) * 0.5) * mv) * 0.5 + 0.5;
-    float4 m = lerp(tex2Dlod(sA, float4(ua, 0, 0)), tex2Dlod(sB, float4(ub, 0, 0)), gLit.w);
+    float4 m = lerp(Soft(sA, ua), Soft(sB, ub), gLit.w);
     [branch] if (m.a < 0.004)
         return 0.0;
     // The edges eaten finer than the map holds, about the detail's mean: the cover stays what it was.
     float2 p = d.xy / dz * gM.y + gM.zw;
     float  n = tex2D(sNoise, p).g * 0.6 + tex2D(sNoise, p * 2.7).b * 0.4;
-    float  a = saturate(m.a + (n - 0.5) * 0.75 * m.a * (1.0 - m.a) * 2.0 * near);
-    a = smoothstep(0.02, 0.92, a);
-    float  sun = saturate(m.r * (0.93 + 0.14 * n));
-    float3 col = lerp(gShade.rgb * (0.80 + 0.35 * m.g), gLit.rgb, sun);
-    // Toward the sun: through the thin parts, and a bright rim round the thick ones.
-    float  c = saturate(dot(d, gSun.xyz));
-    float  c2 = c * c, c8 = c2 * c2; c8 *= c8;
-    float  rim = a * (1.0 - a) * 4.0;
-    col += gLit.rgb * (c8 * (0.55 * rim + 0.25 * (1.0 - a)) + c2 * 0.10 * sun) * (1.0 - gShade.w);
-    float  hz = saturate(m.b * 20000.0 * gHaze.w);
+    float  a = saturate(m.a + (n - 0.5) * 1.1 * m.a * (1.0 - m.a) * 2.0 * near);
+    a = smoothstep(0.0, lerp(0.55, 1.20, gSoft.x), a);
+    float  sun = pow(max(m.r * m.r * 4.0 * (0.94 + 0.12 * n), 1e-4), gStyle.y);
+    [flatten] if (gStyle.z > 0.5)
+        sun = (smoothstep(0.45 - gStyle.w, 0.45 + gStyle.w, sun) + smoothstep(1.0 - gStyle.w, 1.0 + gStyle.w, sun)) * 0.55;
+    // The sun's light, and the sky's: most of it from above, a darker foot.
+    float3 col = gLit.rgb * sun * 0.62 + gShade.rgb * lerp(0.50, 0.98, m.g);
+    float  hz = saturate(m.b * 60000.0 * gHaze.w);
     hz *= hz;
     col = lerp(col, gHaze.rgb, hz * 0.8);
-    col *= 1.0 - gShade.w * (0.22 + 0.30 * (1.0 - sun));
+    col *= 1.0 - gShade.w * gSoft.y * (0.42 + 0.50 * saturate(1.0 - sun));
     col = col / max(1.0, max(col.r, max(col.g, col.b)));
     a *= gSun.w * fade * (1.0 - hz * 0.5);
     return float4(col * a, a);
@@ -197,98 +243,62 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     bool   g_tried = false, g_failed = false;
     double g_lastAt[2] = {};
     IDirect3DPixelShader9* g_march = nullptr;
-    IDirect3DVolumeTexture9* g_puffs = nullptr;
-    constexpr int kPuffs = 64;
-    constexpr double kPuffSpan = 2300.0;   // yards the puffs repeat over
-    std::vector<uint8_t> g_puffBits;       // A8L8: fine, puffs
-    std::atomic<int> g_puffState{ 0 };     // 0 not asked, 1 being made, 2 made
+    IDirect3DVolumeTexture9 *g_shape = nullptr, *g_detail = nullptr;
+    constexpr double kShapeSpan = 3000.0, kDetailSpan = 300.0;   // yards they repeat over
+    cloudnoise::Volume3D g_bits[2];
+    std::atomic<int> g_noiseState{ 0 };     // 0 not asked, 1 being made, 2 made
 
-    float PuffHash(int x, int y, int z, int n, uint32_t salt)
+    DWORD WINAPI BuildNoise(void*)
     {
-        uint32_t h = static_cast<uint32_t>(((x % n) + n) % n) * 73856093u ^ static_cast<uint32_t>(((y % n) + n) % n) * 19349663u ^
-                     static_cast<uint32_t>(((z % n) + n) % n) * 83492791u ^ salt * 2654435761u;
-        h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
-        return (h & 0xFFFFFF) / 16777216.0f;
-    }
-
-    // 1 at the middle of a round cell, 0 between them; n cells a side, tiling.
-    float Puff(float x, float y, float z, int n, uint32_t salt)
-    {
-        x *= n; y *= n; z *= n;
-        const int ix = static_cast<int>(floorf(x)), iy = static_cast<int>(floorf(y)), iz = static_cast<int>(floorf(z));
-        float best = 4.0f;
-        for (int k = -1; k <= 1; ++k)
-            for (int j = -1; j <= 1; ++j)
-                for (int i = -1; i <= 1; ++i)
-                {
-                    const float dx = ix + i + PuffHash(ix + i, iy + j, iz + k, n, salt) - x;
-                    const float dy = iy + j + PuffHash(ix + i, iy + j, iz + k, n, salt + 1) - y;
-                    const float dz = iz + k + PuffHash(ix + i, iy + j, iz + k, n, salt + 2) - z;
-                    best = (std::min)(best, dx * dx + dy * dy + dz * dz);
-                }
-        return (std::max)(1.0f - sqrtf(best), 0.0f);
-    }
-
-    DWORD WINAPI BuildPuffs(void*)
-    {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         const double t = Now();
-        g_puffBits.resize(static_cast<size_t>(kPuffs) * kPuffs * kPuffs * 2);
-        std::vector<float> v(g_puffBits.size());
-        float lo[2] = { 1e9f, 1e9f }, hi[2] = { -1e9f, -1e9f };
-        size_t o = 0;
-        for (int z = 0; z < kPuffs; ++z)
-            for (int y = 0; y < kPuffs; ++y)
-                for (int x = 0; x < kPuffs; ++x, o += 2)
-                {
-                    const float u = (x + 0.5f) / kPuffs, w = (y + 0.5f) / kPuffs, s = (z + 0.5f) / kPuffs;
-                    v[o] = Puff(u, w, s, 5, 1) * 0.60f + Puff(u, w, s, 10, 7) * 0.27f + Puff(u, w, s, 20, 13) * 0.13f;
-                    v[o + 1] = Puff(u, w, s, 8, 19) * 0.62f + Puff(u, w, s, 16, 29) * 0.38f;
-                    for (int c = 0; c < 2; ++c)
-                    {
-                        lo[c] = (std::min)(lo[c], v[o + c]);
-                        hi[c] = (std::max)(hi[c], v[o + c]);
-                    }
-                }
-        for (size_t i = 0; i < v.size(); ++i)
-            g_puffBits[i] = static_cast<uint8_t>((v[i] - lo[i & 1]) / (hi[i & 1] - lo[i & 1]) * 255.0f + 0.5f);
-        Log("clouds: the volumetric clouds' puffs made in %.0f ms", (Now() - t) * 1000.0);
-        g_puffState = 2;
+        g_bits[0] = cloudnoise::GenerateShape(64);
+        g_bits[1] = cloudnoise::GenerateDetail(32);
+        Log("clouds: the volumetric clouds' noise made in %.0f ms", (Now() - t) * 1000.0);
+        g_noiseState = 2;
         return 0;
     }
 
-    bool MakePuffs(IDirect3DDevice9* dev)
+    bool MakeVolume(IDirect3DDevice9* dev, const cloudnoise::Volume3D& v, IDirect3DVolumeTexture9** out)
     {
-        int none = 0;
-        if (g_puffState.compare_exchange_strong(none, 1))
-        {
-            if (HANDLE t = CreateThread(nullptr, 0, BuildPuffs, nullptr, 0, nullptr))
-                CloseHandle(t);
-            else
-                BuildPuffs(nullptr);
-        }
-        if (g_puffState != 2)
-            return false;
-        if (FAILED(dev->lpVtbl->CreateVolumeTexture(dev, kPuffs, kPuffs, kPuffs, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &g_puffs, nullptr)))
+        const UINT n = static_cast<UINT>(v.size);
+        if (!n || FAILED(dev->lpVtbl->CreateVolumeTexture(dev, n, n, n, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, out, nullptr)))
             return false;
         D3DLOCKED_BOX b;
-        if (FAILED(g_puffs->lpVtbl->LockBox(g_puffs, 0, &b, nullptr, 0)))
+        if (FAILED((*out)->lpVtbl->LockBox(*out, 0, &b, nullptr, 0)))
         {
-            SafeRelease(g_puffs);
+            SafeRelease(*out);
             return false;
         }
-        const uint8_t* s = g_puffBits.data();
-        for (int z = 0; z < kPuffs; ++z)
-            for (int y = 0; y < kPuffs; ++y)
+        const uint8_t* s = v.rgba.data();
+        for (UINT z = 0; z < n; ++z)
+            for (UINT y = 0; y < n; ++y)
             {
                 uint8_t* d = static_cast<uint8_t*>(b.pBits) + z * b.SlicePitch + y * b.RowPitch;
-                for (int x = 0; x < kPuffs; ++x, s += 2, d += 4)
+                for (UINT x = 0; x < n; ++x, s += 4, d += 4)
                 {
-                    d[0] = 0; d[1] = s[1]; d[2] = s[0]; d[3] = 255;
+                    d[0] = s[2]; d[1] = s[1]; d[2] = s[0]; d[3] = s[3];
                 }
             }
-        g_puffs->lpVtbl->UnlockBox(g_puffs, 0);
+        (*out)->lpVtbl->UnlockBox(*out, 0);
         return true;
+    }
+
+    bool MakeNoise3D(IDirect3DDevice9* dev)
+    {
+        int none = 0;
+        if (g_noiseState.compare_exchange_strong(none, 1))
+        {
+            if (HANDLE t = CreateThread(nullptr, 0, BuildNoise, nullptr, 0, nullptr))
+            {
+                SetThreadPriority(t, THREAD_PRIORITY_BELOW_NORMAL);
+                CloseHandle(t);
+            }
+            else
+                BuildNoise(nullptr);
+        }
+        if (g_noiseState != 2)
+            return false;
+        return (g_shape || MakeVolume(dev, g_bits[0], &g_shape)) && (g_detail || MakeVolume(dev, g_bits[1], &g_detail));
     }
     IDirect3DPixelShader9* g_draw = nullptr;
     unsigned g_full = 0;
@@ -343,12 +353,16 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         d->GetRenderState(dev, D3DRS_ALPHABLENDENABLE, &blend);
         if (SUCCEEDED(m.tex->lpVtbl->GetSurfaceLevel(m.tex, 0, &mine)))
         {
-            d->SetTexture(dev, 1, reinterpret_cast<IDirect3DBaseTexture9*>(g_puffs));
-            for (D3DSAMPLERSTATETYPE a : { D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_ADDRESSW })
-                d->SetSamplerState(dev, 1, a, D3DTADDRESS_WRAP);
-            d->SetSamplerState(dev, 1, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-            d->SetSamplerState(dev, 1, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-            d->SetSamplerState(dev, 1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+            for (DWORD s = 1; s < 3; ++s)
+            {
+                d->SetTexture(dev, s, reinterpret_cast<IDirect3DBaseTexture9*>(s == 1 ? g_shape : g_detail));
+                for (D3DSAMPLERSTATETYPE a : { D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_ADDRESSW })
+                    d->SetSamplerState(dev, s, a, D3DTADDRESS_WRAP);
+                d->SetSamplerState(dev, s, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+                d->SetSamplerState(dev, s, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+                d->SetSamplerState(dev, s, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+                d->SetSamplerState(dev, s, D3DSAMP_SRGBTEXTURE, 0);
+            }
             d->SetDepthStencilSurface(dev, nullptr);
             d->SetRenderTarget(dev, 0, mine);
             d->SetRenderState(dev, D3DRS_COLORWRITEENABLE, 0xF);
@@ -358,15 +372,24 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             d->SetSamplerState(dev, 0, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP);
             d->SetVertexShader(dev, vs);
             d->SetPixelShader(dev, g_march);
-            float pc[6 * 4] = {};
+            float pc[8 * 4] = {};
             memcpy(pc, m.layer, 48);
-            pc[12] = cover.height; pc[13] = look.thickness; pc[14] = cover.cover; pc[15] = 1.0f / cover.edge;
+            pc[12] = cover.height; pc[13] = look.thickness; pc[14] = cover.cover; pc[15] = 0.55f * look.glow;
             memcpy(pc + 16, look.sun, 12);
-            pc[18] = (std::max)(pc[18], 0.08f);
+            const float up = (std::max)(pc[18], 0.08f), len = sqrtf(pc[16] * pc[16] + pc[17] * pc[17] + up * up);
+            pc[16] /= len; pc[17] /= len; pc[18] = up / len;
+            pc[19] = 0.70f;
             for (int i = 0; i < 2; ++i)
-                pc[20 + i] = static_cast<float>(m.at[i] / kPuffSpan - floor(m.at[i] / kPuffSpan));
-            pc[22] = static_cast<float>(1.0 / kPuffSpan);
-            d->SetPixelShaderConstantF(dev, 0, pc, 6);
+            {
+                pc[20 + i] = static_cast<float>(m.at[i] / kShapeSpan - floor(m.at[i] / kShapeSpan));
+                pc[24 + i] = static_cast<float>(m.at[i] / kDetailSpan - floor(m.at[i] / kDetailSpan));
+            }
+            pc[22] = static_cast<float>(1.0 / kShapeSpan);
+            pc[23] = static_cast<float>(look.thickness * 1.3 / kShapeSpan);
+            pc[26] = static_cast<float>(1.0 / kDetailSpan);
+            pc[27] = std::clamp(0.80f * look.detail, 0.0f, 0.95f);
+            pc[28] = 0.022f * look.density; pc[29] = 0.55f; pc[30] = look.puffiness; pc[31] = look.thickness * 0.07f;
+            d->SetPixelShaderConstantF(dev, 0, pc, 8);
             const float half[4] = { -1.0f / kMap, 1.0f / kMap, 0.0f, 0.0f };
             d->SetVertexShaderConstantF(dev, 0, half, 1);
             d->SetFVF(dev, D3DFVF_XYZ | D3DFVF_TEX1);
@@ -408,7 +431,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
 bool CloudVolumeDraw(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, const D3DMATRIX& inv, const CloudCoverNow& cover,
                      const CloudVolumeLook& look, UINT w, UINT h, float quadZ)
 {
-    if (!cover.noise || !Ensure(dev) || (!g_puffs && !MakePuffs(dev)))
+    if (!cover.noise || !Ensure(dev) || ((!g_shape || !g_detail) && !MakeNoise3D(dev)))
         return false;
     const double at[2] = { cover.at[0], cover.at[1] };
     const double jump = fabs(at[0] - g_lastAt[0]) + fabs(at[1] - g_lastAt[1]);
@@ -419,9 +442,15 @@ bool CloudVolumeDraw(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, const D3
         Begin(cover, at);
         March(dev, vs, cover, look, 0, kTiles);
         Turn();
-        Begin(cover, at);
-        March(dev, vs, cover, look, 0, kTiles);
-        Turn();
+        // Both maps shown are this one: made once and copied.
+        IDirect3DSurface9 *a = nullptr, *b = nullptr;
+        if (SUCCEEDED(g_maps[1].tex->lpVtbl->GetSurfaceLevel(g_maps[1].tex, 0, &a)) &&
+            SUCCEEDED(g_maps[0].tex->lpVtbl->GetSurfaceLevel(g_maps[0].tex, 0, &b)))
+            dev->lpVtbl->StretchRect(dev, a, nullptr, b, nullptr, D3DTEXF_NONE);
+        SafeRelease(a);
+        SafeRelease(b);
+        memcpy(g_maps[0].at, g_maps[1].at, sizeof(g_maps[0].at));
+        memcpy(g_maps[0].layer, g_maps[1].layer, sizeof(g_maps[0].layer));
         Begin(cover, at);
         ++g_full;
     }
@@ -446,7 +475,7 @@ bool CloudVolumeDraw(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, const D3
         d->SetSamplerState(dev, s, D3DSAMP_MIPFILTER, s == 2 ? D3DTEXF_LINEAR : D3DTEXF_NONE);
         d->SetSamplerState(dev, s, D3DSAMP_SRGBTEXTURE, 0);
     }
-    float pc[10 * 4] = {};
+    float pc[12 * 4] = {};
     memcpy(pc, &inv, 64);
     memcpy(pc + 16, look.sun, 12);
     pc[19] = look.opacity;
@@ -467,7 +496,9 @@ bool CloudVolumeDraw(IDirect3DDevice9* dev, IDirect3DVertexShader9* vs, const D3
     d->SetRenderState(dev, D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
     d->SetVertexShader(dev, vs);
     d->SetPixelShader(dev, g_draw);
-    d->SetPixelShaderConstantF(dev, 0, pc, 10);
+    pc[40] = look.glow; pc[41] = look.shading; pc[42] = look.cel ? 1.0f : 0.0f; pc[43] = look.bands;
+    pc[44] = look.soft; pc[45] = look.storm;
+    d->SetPixelShaderConstantF(dev, 0, pc, 12);
     const float half[4] = { -1.0f / w, 1.0f / h, quadZ, 0.0f };
     d->SetVertexShaderConstantF(dev, 0, half, 1);
     d->SetFVF(dev, D3DFVF_XYZ | D3DFVF_TEX1);
@@ -486,7 +517,8 @@ void CloudVolumeReset()
         SafeRelease(m.tex);
     SafeRelease(g_march);
     SafeRelease(g_draw);
-    SafeRelease(g_puffs);
+    SafeRelease(g_shape);
+    SafeRelease(g_detail);
     g_tried = g_failed = false;
     g_tile = -1;
 }

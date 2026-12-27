@@ -617,6 +617,17 @@ struct CloudSettings
 
     // --- WoW-Clouds ported options ---
     int   style      = 0;       // 0 = ComfyAtmosphere (Cumulus + Shapes), 1 = WoW-Clouds (BotW 3-Tone Procedural)
+    // Style 2, the volumetric clouds (cloudvolume.cpp); cover, softness, size, speed, puffiness and the rest are style 0's.
+    float volThickness = 1.0f;  // 0.3..3: how tall they are (Cloud Height)
+    float volOpacity = 0.95f;   // 0..1 (Cloud Opacity)
+    float volBrightness = 1.0f; // 0.3..2 (Cloud Brightness)
+    float volShading = 1.0f;    // 0.2..2.5: how dark the side away from the sun is (Cloud Shading)
+    float volSkyTint = 0.75f;   // 0..1: the sky's colour in the shaded side (Sky Tint)
+    float volGlow    = 1.0f;    // 0..3: the light that comes through toward the sun (Sun Glow)
+    float volDetail  = 1.0f;    // 0..2: the fine billows and wisps (Fine Detail)
+    float volHorizon = 1.0f;    // 0..4: how high over the horizon they fade (Horizon Fade)
+    float volDayClear = 0.0f;   // 0..1: more transparent on a clear day (Clear-Day Transparency)
+    float volStorm   = 1.0f;    // 0..2: how dark rain makes them (Storm Darkness)
     float dome       = 0.0f;    // 0..1: dome curvature for style 0 (0 = flat plane)
     bool  celShading = false;   // true: apply 3-tone BotW cel shading bands in style 0 (always on in style 1)
     float bandSoftness = 0.07f; // 0.005..0.5: softness of the 3-tone shading bands
@@ -1000,6 +1011,16 @@ struct DaylightSettings
 #define NATURE_PERCENTS(X) \
     X(ClimateStrength, climate.strength,    "climate", "strength",      "Climate Strength",     0.0f, 2.0f) \
     X(ZoneGradeStrength, zones.gradeStrength, "zones", "gradeStrength", "Zone Colors Strength", 0.0f, 1.5f) \
+    X(CloudHeight,    clouds.volThickness,  "clouds", "volThickness",  "Cloud Height",          0.3f, 3.0f) \
+    X(CloudSolid,     clouds.volOpacity,    "clouds", "volOpacity",    "Cloud Opacity",         0.0f, 1.0f) \
+    X(CloudBright,    clouds.volBrightness, "clouds", "volBrightness", "Cloud Brightness",      0.3f, 2.0f) \
+    X(CloudShading,   clouds.volShading,    "clouds", "volShading",    "Cloud Shading",         0.2f, 2.5f) \
+    X(CloudSkyTint,   clouds.volSkyTint,    "clouds", "volSkyTint",    "Cloud Sky Tint",        0.0f, 1.0f) \
+    X(CloudGlow,      clouds.volGlow,       "clouds", "volGlow",       "Sun Glow",              0.0f, 3.0f) \
+    X(CloudFine,      clouds.volDetail,     "clouds", "volDetail",     "Cloud Fine Detail",     0.0f, 2.0f) \
+    X(CloudFade,      clouds.volHorizon,    "clouds", "volHorizon",    "Cloud Horizon Fade",    0.0f, 4.0f) \
+    X(CloudDayClear,  clouds.volDayClear,   "clouds", "volDayClear",   "Cloud Day Transparency", 0.0f, 1.0f) \
+    X(CloudStorm,     clouds.volStorm,      "clouds", "volStorm",      "Cloud Storm Darkness",  0.0f, 2.0f) \
     X(TreeSway,       foliage.sway,         "foliage", "sway",          "Tree Sway",            0.0f, 3.0f) \
     X(BushSway,       foliage.bushSway,     "foliage", "bushSway",      "Bush Sway",            0.0f, 3.0f) \
     X(LeafFlutter,    foliage.flutter,      "foliage", "flutter",       "Leaf Flutter",         0.0f, 3.0f) \

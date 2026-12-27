@@ -1216,18 +1216,42 @@ float4 main(I i) : COLOR
             memcpy(look.lit, classicLit, sizeof(look.lit));
             memcpy(look.shade, classicShade, sizeof(look.shade));
             memcpy(look.fog, fog, sizeof(look.fog));
-            look.opacity = cover.opacity + (1.0f - cover.opacity) * 0.6f;   // a body of cloud is denser than a layer
-            look.horizon = cl.horizon;
+            // White in the day's sun, and the shaded side in the sky's own colour, a little toward violet (the owner's
+            // reference, 2026-12-27); the sunset's and the night's light keep theirs.
+            const float top = (std::max)({ look.lit[0], look.lit[1], look.lit[2], 1e-3f });
+            const float day = Smooth(0.75f, 0.94f, look.lit[2] / top) * (1.0f - Smooth(0.0f, 0.15f, look.lit[2] - look.lit[0]));
+            const float bright = 0.30f * look.lit[0] + 0.59f * look.lit[1] + 0.11f * look.lit[2];
+            const float skyLight = (std::max)(0.30f * fog[0] + 0.59f * fog[1] + 0.11f * fog[2], 0.03f);
+            const float violet[3] = { 1.05f, 0.97f, 1.08f };
+            for (int i = 0; i < 3; ++i)
+            {
+                look.lit[i] += (top - look.lit[i]) * 0.8f * day;
+                const float hue = std::clamp(fog[i] / skyLight, 0.4f, 1.9f) * violet[i];
+                look.shade[i] += (bright * 0.60f * hue - look.shade[i]) * cl.volSkyTint;
+                look.lit[i] *= cl.volBrightness;
+                look.shade[i] *= cl.volBrightness;
+            }
+            look.opacity = (std::min)(ZoneCloudOpacity(cl.volOpacity), 1.0f);
+            if (cl.volDayClear > 0.0f)
+                look.opacity *= 1.0f - cl.volDayClear * g_dayness * (1.0f - g_overcast);
+            look.horizon = (std::max)(cl.horizon * cl.volHorizon, 0.005f);
+            look.puffiness = ZoneCloudPuffiness(cl.puffiness);
+            look.detail = cl.volDetail;
+            look.density = 1.0f;
+            look.glow = cl.volGlow;
+            look.shading = cl.volShading;
+            look.soft = ZoneCloudSoftness(cl.softness);
+            look.storm = cl.volStorm;
+            look.cel = cl.celShading;
+            look.bands = (std::max)(cl.bandSoftness, 0.005f);
             look.haze = cl.haze;
             look.rain = g_overcast;
-            look.thickness = cover.height * 0.27f;
+            look.thickness = cover.height * 0.44f * cl.volThickness;
             any = CloudVolumeDraw(dev, g_vs, inv, cover, look, w, h, quadZ);
         }
-        if (cl.style == 2)
-            ;
-        else if (cl.style == 0)
+        if (cl.style != 1)   // over the volumetric ones, the shaped clouds alone
         {
-            if (drawClassic && g_noise)
+            if (cl.style == 2 ? any && !g_shapes.empty() && cl.shapesOn : drawClassic && g_noise)
             {
                 const float big = cl.scale * (1.0f + cl.layerSoftness);
                 const float size[4] = { big, big * 0.43f, big * 0.19f, cl.scale * 3.7f };
@@ -1250,7 +1274,7 @@ float4 main(I i) : COLOR
                 for (int r = 0; r < 4; ++r)
                     for (int col = 0; col < 4; ++col)
                         pc[r * 4 + col] = inv.m[r][col];
-                pc[16] = sun[0]; pc[17] = sun[1]; pc[18] = sun[2]; pc[19] = layerCover;
+                pc[16] = sun[0]; pc[17] = sun[1]; pc[18] = sun[2]; pc[19] = cl.style == 2 ? 0.0f : layerCover;
                 pc[20] = classicLit[0]; pc[21] = classicLit[1]; pc[22] = classicLit[2]; pc[23] = opa;
                 pc[24] = classicShade[0]; pc[25] = classicShade[1]; pc[26] = classicShade[2]; pc[27] = cl.shadeSky;
                 pc[28] = cl.layerHeight; pc[29] = 0.02f + cl.softness * 0.25f; pc[30] = 1.0f + cl.layerSoftness * 15.0f;
