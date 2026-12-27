@@ -43,6 +43,20 @@ Wind speed moves grass, leaves and trees alike, and each zone has its own (**Win
 
 - **Fog on Spells** (Fog page): spells, flames and smoke take the fog at their own distance. A fire in front of a misty hill no longer pales with the hill. Very bright spells are only partly corrected, and spell effects that are neither particles nor glowing models are left as they were.
 - Two lamps in the same place now count as one, so they no longer light twice as bright.
+- **Walls Hide Glow** (Lamps page, on): a lamp behind a wall no longer glows on through it. Turn it off for the old look.
+
+## Fixes
+
+Most of these come from [Ildourol's fork](https://github.com/Ildourol/comfyatmosphere/commits/dev), 26 and 27 December.
+
+- With WoW's `specular` set to 0, the water stayed the game's own and lamps did not light the ground. Both have the effects now.
+- Water and ground are recognised on newer DXVK versions too.
+- Between midnight and a zone's first set hour, some zones showed the wrong sky and water colours.
+- Damaged or cut short game files, shader files and settings files no longer cause crashes or lost effects.
+- **Presets** all set the same controls. Low after Ultra no longer leaves heavy effects on.
+- The grass no longer jumps once every 17 minutes, and the Stats page leaves the world map alone.
+- The log of the game's last run is kept as `Logs/comfyatmos.log.1`.
+- Fewer stutters: finding where a windmill or banner is in its motion took up to 17 ms in one frame, and is spread out at 1 ms a frame now.
 
 ## What they cost
 
@@ -56,6 +70,7 @@ Graphics card time for one frame, at 2560 x 1410 with 8x MSAA on an RTX 4080:
 | Volumetric clouds, against no clouds | 0.2 to 0.3 ms |
 | Daylight Indoors | 0.13 to 0.17 ms |
 | Fog on Spells, 100 particle draws | 0.07 ms of processor time |
+| Walls Hide Glow, among many lamps | about 0.05 ms |
 
 The far shadow map, past 100 yards, is redrawn half as often as before.
 

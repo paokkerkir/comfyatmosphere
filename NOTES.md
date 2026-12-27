@@ -4516,3 +4516,26 @@ depth, on a copy made only while it is wet), else the sky. In the noise of measu
 
 **White mountains at dawn.** Morning Fog doubles the fog at 6:00, and Far Haze whitened the same mountains again. The haze is divided by
 the morning's factor now.
+
+## Fixes from Ildourol's fork (2026-12-27)
+
+Taken from his `dev` branch, 26 and 27 December: 9109ca1, d070c3f and 3930a8f (file readers, building lights), 9b9e18d (ground shaders, lamp
+glow), 7bb8a24 (the search). Not taken: Mac and Wine changes, his defaults and water colours, and his versions of what we had.
+
+**`specular 0`.** The client then draws its liquid with no pixel shader, no blending and depth writes on, through an 8 x 64 ramp. `IsSolidWater`
+knows it by that and its 81 points. Host: `SOLID=1` with mode `coast`; the old build missed all 288 views, the new one none.
+
+**Lamp glow through walls.** How much of a lamp shows is measured once a frame into a row of pixels, one for each lamp (`kSeenPsHlsl`). Done in the
+glow's shader for every pixel, it took 7 seconds to compile. Only a lamp 1 to 6 yards behind the wall is dimmed. Runner `lw.sh`.
+
+**The file readers** were compared with the old ones on 9,559 files of the game: the same bytes out. Then fed 18,760 damaged files under the
+address checker: no fault. That found one of our own, in `Doors` (a chunk's size that wraps in 32 bits). Test in `f27/ps/`.
+
+**Shader files** have a header with a checksum, and names ending in `-1.cso`. Under the old names a version from before gave our header to the
+driver and lost its effects.
+
+**The pose search** gives the same answer on 206 models (`f27/ps/s/t.cpp`). The whole took up to 17.4 ms, a frame's part takes at most 1.04.
+
+**Shade in full fog** is not looked up: 0.07 ms saved in thick fog, nothing lost elsewhere.
+
+**Presets.** `SHARED` in `Presets.lua` holds what each of the five sets beyond its own list. Test: `addon/pre.lua`.

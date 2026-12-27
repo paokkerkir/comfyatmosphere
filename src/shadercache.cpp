@@ -6,7 +6,7 @@
 // own. So:
 //   - Every compile goes through ShaderCacheCompile, keyed by a 64-bit FNV-1a hash of the source, the name, the
 //     entry, the profile, the flags and the defines. A result is kept for the session, and on disk as
-//     WDB\comfyatmos\<key>.cso, so a later start reads it in a millisecond. A changed source is a new key.
+//     WDB\comfyatmos\<key>-1.cso, so a later start reads it in a millisecond. A changed source is a new key.
 //   - A worker started with the DLL compiles (or reads) every shader the passes list, below normal priority, while
 //     the client is still at its login screen. A key the game's thread asks for while the worker has it waits for
 //     the worker instead of compiling it twice.
@@ -88,12 +88,13 @@ namespace
     std::wstring PathFor(uint64_t key)
     {
         wchar_t file[40];
-        swprintf_s(file, L"%016llx.cso", static_cast<unsigned long long>(key));
+        swprintf_s(file, L"%016llx-1.cso", static_cast<unsigned long long>(key));
         return g_dir + L"\\" + file;
     }
 
     // What a cache file starts with (2026-12-27): one cut short or damaged was handed to the driver as it was, at every
-    // start, and its effect stayed off. It is made again now. A file of before has no header, and is too.
+    // start, and its effect stayed off. It is made again now. Named apart from the files of
+    // before, which have no header: a version of then would hand ours to the driver, and lose its effects.
     struct DiskHeader
     {
         char     magic[4];
