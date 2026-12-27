@@ -69,7 +69,7 @@ These features and their values come from another mod and were made for a differ
 
 ## Climate, trees, rooms and natural water
 
-The **Zones** page also has Climate, Land and Sea Wind, Zone Colors, Swaying Trees, Leafier Trees, Cloud Shadows, Far Haze, Wet Ground and Daylight Indoors. The **Water** page has Natural Water, Real Ripples and Underwater Look. The **Fog** page has Fog on Spells. Each can be switched off by itself. The [release notes](RELEASE.md) say what each one does and costs.
+The **Zones** page also has Climate, Land and Sea Wind, Zone Colors, Cloud Shadows, Far Haze, Wet Ground and Daylight Indoors. The **Foliage** page (once Grass) has Moving Trees, Tree Sway, Bush Sway, Leaf Flutter, Leaves Give Way, Leafier Trees and Leaf Fill. The **Water** page has Natural Water, Real Ripples and Underwater Look. The **Fog** page has Fog on Spells. Each can be switched off by itself. The [release notes](RELEASE.md) say what each one does and costs.
 
 ## Release defaults
 

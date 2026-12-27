@@ -4471,3 +4471,21 @@ vertex shader one distance (c31 to c33, the first bone), additive ones alone. Ho
 wall 250 yards off with one that has the wall right behind it. At the shipped density the additive ones were 30 of 255 off, now 8 to 10; a
 blended one had the wrong hue (12.6) and now lacks some red (13.2), since the sun's light on the wall is not known to the shader. The rest is
 the screen's own limit of 255: a bright spell cannot be made brighter than it before the fog takes its part.
+
+## The owner's first list on 0.70 (2026-12-27)
+
+**Volumetric clouds** (`cloudvolume.cpp`). The field and the light are friends-graphics', the cover is ours, so that Cloud Cover, the zones and the
+shade on the land agree. Their shapes have to be fitted to it: a pillar of cloud over every covered yard hid 37% of the sky where the old
+style hid 24%. Now each cloud is a dome, high in its middle and low at its rim, and `gK.y` (0.17) sets where it starts. Measured at the
+same moment, covers 0.3, 0.45 and 0.7: old 24.4, 43.1, 76.8% of the sky, new 25.2, 45.7, 76.9%. Measure again (`cov.sh`) after any change to the
+density. The map is 4096, made in 256 parts, one a frame; the first one 12 a frame, with no clouds shown until it is whole.
+
+**The shine on lit ground.** Fixed function with the local viewer off takes the way the camera faces for every point's way to the eye, so the
+shine turned with it: 50 degrees over a turn of 50. Kept on now (`hkSetRenderState`): 4 degrees, from the mesh. Host mode `shine`.
+
+**Trees torn.** The sway's constants lay over the last bones of a full batch (75 bones reach c255). They now take registers below the bones
+that the shader does not read. Host mode `trees`, with `SL=1` for the sliders.
+
+**Where the time goes.** By night in Alah'Thalas, 2560 x 1410, 8x: 2.6 ms of GPU time for everything, shadow maps 1.0, light and fog 0.7, water 0.5,
+clouds 0.2 to 0.3. Half the light's steps saved 0.1, a 2048 shadow map 0.1. The host has no city, so it says nothing of the processor's
+part there: `/atmos bench` in the game does. `farEvery` is 4 since: a far caster's shade is up to 8 frames old.
