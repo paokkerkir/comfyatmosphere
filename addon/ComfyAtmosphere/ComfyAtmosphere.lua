@@ -3719,6 +3719,13 @@ local function GreyButton(button)
 end
 
 local zoneEditor = {};
+-- What the panel resets a setting to. The view distance is the game's own, and the game's default for it is short.
+function zoneEditor.CVarDefault(cvar)
+	if cvar == "farClip" then
+		return "1277";
+	end
+	return GetCVarDefault(cvar);
+end
 
 -- One zone's own look (2026-12-26): "/atmos zonelook" answers with the zone you are in, and the same with values
 -- writes its [Zone:id] in comfyatmos.ini. Fields 1 to 3 are colours in hex, empty for none; the rest percentages.
@@ -4194,7 +4201,7 @@ local function WindowBuild()
 			slider:SetScript("OnMouseDown", function()
 				if arg1 == "RightButton" and GetCVarDefault then
 					local o = this.comfyOption;
-					local ok, value = pcall(GetCVarDefault, o.cvar);
+					local ok, value = pcall(zoneEditor.CVarDefault, o.cvar);
 					if ok and value then
 						if o.cvar == "gxMultisample" then
 							pendingMsaaFormatIndex = nil;
@@ -4586,7 +4593,7 @@ local function WindowBuild()
 				reset:SetScript("OnClick", function()
 					for _, control in ipairs(windowControls) do
 						if control.tab == this.comfyTab and control.option.cvar then
-							local ok, value = pcall(GetCVarDefault, control.option.cvar);
+							local ok, value = pcall(zoneEditor.CVarDefault, control.option.cvar);
 							if ok and value then
 								if control.option.cvar == "gxMultisample" then
 									pendingMsaaFormatIndex = nil;
@@ -4742,7 +4749,7 @@ local function WindowBuild()
 		GreyButton(defaults);
 		defaults:SetScript("OnClick", function()
 			for _, control in ipairs(windowControls) do
-				local ok, value = pcall(GetCVarDefault, control.option.cvar);
+				local ok, value = pcall(zoneEditor.CVarDefault, control.option.cvar);
 				if ok and value then
 					SetCVar(control.option.cvar, value);
 				end
@@ -5628,6 +5635,25 @@ MinimapButtonApply = function()
 	end
 end
 
+-- The view distance starts at its farthest (2026-12-28). Once, and only where it still is the game's own default: a
+-- distance the player chose stays.
+function zoneEditor.ViewDistanceStart()
+	ComfyAtmosphereDB = ComfyAtmosphereDB or {};
+	if ComfyAtmosphereDB.viewDistanceStart or not GetCVarDefault then
+		return;
+	end
+	local okNow, now = pcall(GetCVar, "farClip");
+	local okGame, game = pcall(GetCVarDefault, "farClip");
+	now, game = okNow and tonumber(now), okGame and tonumber(game);
+	if not now or not game then
+		return;
+	end
+	ComfyAtmosphereDB.viewDistanceStart = 1;
+	if now == game then
+		SetCVar("farClip", zoneEditor.CVarDefault("farClip"));
+	end
+end
+
 local frame = CreateFrame("Frame");
 frame:RegisterEvent("VARIABLES_LOADED");
 frame:RegisterEvent("PLAYER_LOGOUT");
@@ -5653,6 +5679,7 @@ frame:SetScript("OnEvent", function()
 			"|cff88cc88comfyatmosphere|r: this client's options panel has no page for the settings. "
 			.. "Type /atmos to open them.");
 	end
+	zoneEditor.ViewDistanceStart();
 	SyncMapShadows(false);
 	MinimapButtonBuild();
 	syncFrame:Show();

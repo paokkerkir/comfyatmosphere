@@ -687,6 +687,7 @@ namespace
 
     bool               g_worldEnded = false;    // the world finished drawing this frame
     void               ReportWaterMiss();       // below, with WaterKind
+    void               FlushWater(IDirect3DDevice9* dev);   // below: the water held back, drawn now
     void               FountainRelease();       // below: the fountain pool's buffers
     const char*        g_worldEndWhy = "";      // what ended it, and after how many draws
     uint32_t           g_worldEndDraw = 0;
@@ -2040,6 +2041,12 @@ namespace
     {
         if (g_waitForPresent)
             return g_oSetVS(dev, sh);
+        // The held water before the font mod's text (2026-12-28, the owner: at some angles the whole sea was the game's, or a
+        // wedge of the screen lost its fog). lexara112.dll binds its shaders here as a batch of text starts, and from then
+        // on puts them back at every draw below our hooks, ours too. With an overhead name the first draw after the water,
+        // our whole sea was drawn as blank letters. The game's water has no vertex shader, so a shader ends the run.
+        if (sh && !g_inPass)
+            FlushWater(dev);
         g_vshader = sh;
         DumpShader(sh);
         return g_oSetVS(dev, sh);

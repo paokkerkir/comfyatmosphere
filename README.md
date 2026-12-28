@@ -100,7 +100,8 @@ A brief white flash was reported before SSAO was introduced. The sun-ray pass no
 
 - **Night** controls Darker Nights, moonlight tint, sky darkness, indoor darkening, weather sync, dusk, dawn and transition time. Volumetric Light is required for the darkening pass. The transition slider uses minutes, while `[night] fade` uses hours. For example, 90 minutes equals `fade = 1.5`. Switching Darker Nights off preserves the slider values.
 - **Time** selects server time, computer time or a fixed hour on your screen. It does not change server time or other players' clocks. In `[time]`, use `enabled = 0` for server time. For a fixed hour use `enabled = 1`, `localTime = 0` and a value such as `hour = 13.5` for 13:30. Set `localTime = 1` to follow the computer clock.
-- **Presets** change ComfyAtmosphere controls only. Applying a preset or loading the addon for the first time leaves WoW's `farClip` and `weatherDensity` alone.
+- **Presets** change ComfyAtmosphere controls only. Applying one leaves WoW's `farClip` and `weatherDensity` alone.
+- **View Distance** has 1277, the farthest, as its default. The first time this version loads it is set to that if it still is at the game's own default. A distance you chose yourself is kept.
 - **Shadows** fade indoors according to the indoor setting. Baked terrain shading returns as the dynamic contribution falls.
 - **Minimap button** opens settings on left-click and a shortcut menu on right-click. Drag it to reposition it.
 

@@ -53,7 +53,8 @@ Most of these come from [Ildourol's fork](https://github.com/Ildourol/comfyatmos
 - The glint of the sun and moon on water is wider, softer and dimmer, and puddles are blurrier, so neither catches the eye as the camera turns.
 - Wet steps shimmer less and no longer show squares.
 - At some shores, as in Alah'Thalas, a part of the sea lay lower than the rest.
-- At some camera angles the whole sea, or a wedge of the screen with its tip at the middle, lost all effects. It no longer does.
+- With a font mod that draws the game's text itself (lexara112.dll), the whole sea turned into the game's own water at camera angles where an overhead name was drawn right after it. It no longer does.
+- View Distance has 1277, the farthest, as its default. A distance you chose yourself is kept.
 - Rain splashes far off fade out as the game means them to.
 - A plant you touch gives way in its leaves; its stem and root stay. Beside a bush, a character's hair no longer swells.
 - With WoW's `specular` set to 0, the water stayed the game's own and lamps did not light the ground. Both have the effects now.

@@ -4564,6 +4564,9 @@ every blended draw after the 300th as `BLEND`: one taken with the line in view s
 
 ### The client's clip planes (2026-12-28, sixth build of 0.70)
 
+**Not the cause of the missing sea** (seventh build, below): the owner's probes had no clip planes on at the water. The fix
+stays, since the client does leave a plane on now and then.
+
 The owner: at some angles near Alah'Thalas the whole sea was the game's, and once a wedge of the screen with its tip on the
 character's head had none of our effects. The client sets user clip planes (`M2UserClipPlanes`), through the camera, and can
 leave them on. Direct3D reads them in the world for a draw without a vertex shader, in clip space for one with. The water pass
@@ -4576,3 +4579,21 @@ Tests: `CLIPT=1`, `CLIPT=2` and `CUT=1` with `cp.sh`: the fifth build changed 24
 The rain splashes: our ps_3_0 shader went without the game's fog, which fades them between 70 and 75 yards into the grey its
 2x blend does nothing with. It reads oFog now (`fc3.sh`). Whether that was the owner's thin white line in rain is not known:
 no test here has shown the line.
+
+### The sea drawn with the font mod's shaders (2026-12-28, seventh build of 0.70)
+
+The owner: the sea was still the game's at some angles, at the cliff and at the pier, while the colours and fog of ours stayed.
+In all four probes the first draw after the water was an overhead name. The water is held and drawn at the first draw that is
+not water. `lexara112.dll` binds its shaders and sets a flag as a batch of text starts, and until the batch ends its inline
+hooks on `DrawPrimitive` and `DrawIndexedPrimitive`, below ours, put its two shaders back before every draw. So the whole held
+sea was drawn as blank letters. Our full screen passes use `DrawPrimitiveUP`, which it does not hook: they stayed.
+Whether it happened hung on which draw came after the water, and so on the camera.
+Now `hkSetVertexShader` draws the held water before a vertex shader is bound: the font mod sets its flag after that call, and
+the client's water has no vertex shader.
+Test: `NAMEW=1` with `nw.sh` (160 views) and `onw.sh` (the probes' cameras). The host's font hook must have its shaders made
+(`namesInit`), or it binds none and every build fails. Sixth build 160 of 160 views without our sea, this one 0.
+The dark wedge from the character's head was in the same frames. No test here shows it; its depth of 0 is what the pass for a
+camera near the surface writes, so the same shaders are the likely cause, not a proven one. The thin white line in rain: open.
+
+**View distance.** 1277 is what the panel resets `farClip` to (`zoneEditor.CVarDefault`), and the addon sets it once, where it
+still is the game's own default (`viewDistanceStart`). No preset changes it.
