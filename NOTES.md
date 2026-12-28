@@ -4597,3 +4597,6 @@ camera near the surface writes, so the same shaders are the likely cause, not a 
 
 **View distance.** 1277 is what the panel resets `farClip` to (`zoneEditor.CVarDefault`), and the addon sets it once, where it
 still is the game's own default (`viewDistanceStart`). No preset changes it.
+
+**Release defaults of 0.70.** Alah'Thalas (2040) has Fog and Haze 0.6 in `climatetable.inc`, the owner's, so an INI kept from
+before has them too. Lamp Glow is 12, in the INI and in `config.h`.

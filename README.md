@@ -1,16 +1,51 @@
-# ComfyAtmosphere 0.70 for WoW 1.12.1
+# ComfyAtmosphere Redux 0.70 for WoW 1.12.1
 
-ComfyAtmosphere adds volumetric light, fog, sun rays, real-time shadows, ambient occlusion, lamp glow, animated grass, weather, clouds and water to the 32-bit World of Warcraft client. The DLL renders the effects. The companion addon provides the settings window, presets and chat commands.
+ComfyAtmosphere Redux adds volumetric light, fog, sun rays, real-time shadows, ambient occlusion, lamp glow, animated grass and trees, weather by zone, clouds and water to the 32-bit World of Warcraft client. The DLL renders the effects. The companion addon provides the settings window, presets and chat commands.
 
-**Release 0.70 · 27 December 2026**  
+**Release 0.70 · 28 December 2026**  
 This branch targets OctoWoW build 5875 with VanillaFixes and Direct3D 9 through DXVK. It includes [Ildourol's changes through 24 December and the fixes of 26 and 27 December](https://github.com/Ildourol/comfyatmosphere/commits/dev), local NVIDIA MSAA and renderer changes alongside upstream [Darker Nights](https://github.com/aloofbit/comfyatmosphere/commit/40f4ece8082ac1adb01e07822f47da219e9bc65e) and [indoor shadow and preset fixes](https://github.com/aloofbit/comfyatmosphere/commit/5ef054800b640e62b7f5748233826cbd42b660a9). Upstream release downloads may differ from this build.
 
 > **Live graphics changes**  
-> 0.23 fixes the crash that could close WoW when a setting restarted graphics during play, such as MSAA. The fix passed a standalone test with the real DLL, DXVK and RivaTuner's overlay. It is not yet confirmed in game.
+> 0.23 fixes the crash that could close WoW when a setting restarted graphics during play, such as MSAA. The fix passed a standalone test with the real DLL, DXVK and RivaTuner's overlay.
 
 [0.70 release notes](RELEASE.md)
 
-[![Lamp lighting in Duskwood](media/lamps-night.gif)](media/lamps-night.mp4)
+## Before and after
+
+The game on the left, the same place with ComfyAtmosphere Redux on the right.
+
+![Alah'Thalas harbour by day, before and after](media/compare-alahthalas-harbour-day.jpg)
+
+![Rain in Goldshire, before and after](media/compare-goldshire-inn.jpg)
+
+![Westfall by day, before and after](media/compare-westfall-day.jpg)
+
+![Clouds over Stormwind harbour, before and after](media/compare-stormwind-clouds.jpg)
+
+![A boat at Auberdine in the rain, before and after](media/compare-auberdine-boat.jpg)
+
+![A Stormwind canal at night, before and after](media/compare-stormwind-canal.jpg)
+
+<details>
+<summary>More pictures</summary>
+
+![Alah'Thalas harbour at night, before and after](media/compare-alahthalas-harbour-night.jpg)
+
+![The road to Goldshire on a rainy night, before and after](media/compare-goldshire-night-rain.jpg)
+
+![The moon over Stormwind harbour, before and after](media/compare-stormwind-moonrise.jpg)
+
+![Lamps in Stormwind at night, before and after](media/compare-stormwind-park.jpg)
+
+![Stormwind at night, before and after](media/compare-stormwind-gate-night.jpg)
+
+![Puddles in Stormwind, before and after](media/compare-stormwind-gate-rain.jpg)
+
+![The pier at Auberdine, before and after](media/compare-auberdine-pier.jpg)
+
+![Lanterns at Auberdine, before and after](media/compare-auberdine-bridge.jpg)
+
+</details>
 
 ## Install or update
 
@@ -29,7 +64,7 @@ To disable effects temporarily, clear **Atmosphere Effects**. To unload the DLL 
 | Client | OctoWoW, WoW 1.12.1 build 5875, Win32 |
 | Graphics setup | DXVK 3.2.1-1-gplasync, GeForce RTX 4080, native NVIDIA vendor ID |
 | MSAA enabled at startup | Effects confirmed in game. Standalone DXVK shader readback also matched drawn depth at 2×, 4× and 8×. |
-| Changing sample count while playing | Crash found and fixed in 0.23. Tested outside the game between 1×, 2×, 4× and 8×. Not yet confirmed in game. |
+| Changing sample count while playing | Crash found and fixed in 0.23. Tested outside the game between 1×, 2×, 4× and 8×. |
 | Other GPUs and DXVK builds | Support depends on their depth formats and resolve capabilities. |
 
 Leave `[depth] enabled = 1` and `dxvkResolve = 1` for NVIDIA MSAA. Remove `d3d9.customVendorId = 1002` if you added it for this mod. No vendor override or custom DXVK build is required on the setup above.
@@ -45,8 +80,6 @@ The DLL recognizes ordinary water and matching patch-W lake, ocean and river tex
 In Alah'Thalas, parts of the shoreline showed the original texture through gaps in the displaced surface. Version 0.22 draws the original liquid triangles again with zero displacement and a custom shader. A strict depth test protects waves and foreground geometry already drawn. This pass uses the scene colour, animated normals, light absorption and sky reflection without the map's wet-cell mask. The gap is confirmed fixed in game.
 
 Objects standing in deep water stay dry above the still waterline, and so do floors up to 0.15 yards below it. The swell no longer floods a small boat.
-
-[![Sun shadows and lanterns on a harbour walkway](media/harbour-shadows.gif)](media/harbour-shadows.mp4)
 
 ## Reflections and headlights
 
@@ -65,7 +98,7 @@ The **Zones** page in `/atmos` has these. All of them are on as shipped:
 
 Zones that Turtle WoW added or opened, such as Alah'Thalas, Gilneas, Balor and Hyjal, are in the list with neutral water and waves. Those in a cloud preset keep its clouds. To tune any zone, stand in it and use **Load This Zone**, then **Save This Zone**. It writes `[Zone:id]` to `comfyatmos.ini`. **Reset This Zone** goes back to the built-in values.
 
-These features and their values come from another mod and were made for a different client and water shader. They have been tested outside the game only, so expect some zones to need tuning.
+Most of these values come from another mod, made for a different client and water shader, so expect some zones to need tuning. Alah'Thalas has lighter fog and haze of its own, at 0.6.
 
 ## Climate, trees, rooms and natural water
 
@@ -73,7 +106,7 @@ The **Zones** page also has Climate, Land and Sea Wind, Zone Colors, Cloud Shado
 
 ## Release defaults
 
-The supplied INI starts on server time and uses FXAA on High. Lamp glow is 10 out of 100. Water brightness is 90%, clarity 100%, sky reflection 30%, water reflections 80%, foam 40%, wet sand 40%, zone saturation 40% and edge width 1.5 yards. Volumetric light, shadows (4096) and SMAA are on High. Spell lights are on at High quality, 8 lights and intensity 45, with auras, weapon enchants and ground effects. Zone Water, Zone Waves, Zone Clouds and Shared Wind are on. For more frames, turn off Spell Lights first, or pick a lower preset. Existing saved controls can override these defaults. Hardware MSAA remains a client setting.
+The supplied INI starts on server time and uses FXAA on High. Lamp glow is 12 out of 100. Water brightness is 90%, clarity 100%, sky reflection 30%, water reflections 80%, foam 40%, wet sand 40%, zone saturation 40% and edge width 1.5 yards. Volumetric light, shadows (4096) and SMAA are on High. Spell lights are on at High quality, 8 lights and intensity 45, with auras, weapon enchants and ground effects. Zone Water, Zone Waves, Zone Clouds and Shared Wind are on. For more frames, turn off Spell Lights first, or pick a lower preset. Existing saved controls can override these defaults. Hardware MSAA remains a client setting.
 
 ### Ambient occlusion
 

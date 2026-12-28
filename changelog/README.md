@@ -5,7 +5,7 @@ controls it adds. The reasoning and the measurements are in `NOTES.md`, one sect
 
 ## 2026-12-27
 
-- [0.70 release notes](2026-12-27-release-0.70.md): climate by zone, swaying trees, volumetric clouds, wet ground, daylight indoors, natural water, the underwater look and fog on spells.
+- [0.70 release notes](2026-12-28-release-0.70.md): climate by zone, swaying trees, volumetric clouds, wet ground, daylight indoors, natural water, the underwater look and fog on spells.
 
 ## 2026-12-26
 

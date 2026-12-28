@@ -392,7 +392,7 @@ struct SunShadowSettings
 struct LampSettings
 {
     bool  enabled      = true;
-    float strength     = 26.0f;     // the dial, 0..50 on its slider (Lamp Glow)
+    float strength     = 12.0f;     // the dial, 0..50 on its slider (Lamp Glow)
     float maxIntensity = 10.0f;     // the glow in the air: gain at 100. 4 until 2026-09-28, too faint to see
     float surface      = 7.0f;      // a lamppost's light on the surfaces near it: gain at 100 (0 = none).
                                     // About 1 / the night's own light, so a lamp lights like a torch

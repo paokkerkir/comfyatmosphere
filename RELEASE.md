@@ -1,10 +1,12 @@
-# ComfyAtmosphere 0.70
+# ComfyAtmosphere Redux 0.70
 
-27 December 2026 · WoW 1.12.1 (5875) · Windows x86
+28 December 2026 · WoW 1.12.1 (5875) · Windows x86
 
 Weather, trees, clouds, water and rooms now belong to the zone you stand in. Install the DLL, the INI and the addon together.
 
-> **How this was checked**: in a standalone Direct3D 9 program that loads the real DLL with DXVK 3.2.1-1-gplasync on an RTX 4080. It is not yet confirmed in game.
+The project is now called **ComfyAtmosphere Redux**, at [paokkerkir/comfyatmosphere-redux](https://github.com/paokkerkir/comfyatmosphere-redux). Old links lead there. The DLL, the INI and the addon keep their names, so an update goes over what you have. [Before and after pictures](https://github.com/paokkerkir/comfyatmosphere-redux#before-and-after) are in the README.
+
+> **How this was checked**: played on OctoWoW, and tested in a standalone Direct3D 9 program that loads the real DLL with DXVK 3.2.1-1-gplasync on an RTX 4080.
 
 ## Land and sky
 
@@ -54,7 +56,9 @@ Most of these come from [Ildourol's fork](https://github.com/Ildourol/comfyatmos
 - Wet steps shimmer less and no longer show squares.
 - At some shores, as in Alah'Thalas, a part of the sea lay lower than the rest.
 - With a font mod that draws the game's text itself (lexara112.dll), the whole sea turned into the game's own water at camera angles where an overhead name was drawn right after it. It no longer does.
+- Alah'Thalas has lighter fog and haze, and Lamp Glow starts at 12 instead of 10.
 - View Distance has 1277, the farthest, as its default. A distance you chose yourself is kept.
+- See-through parts of ships are no longer taken for water, and puddles no longer form on ships.
 - Rain splashes far off fade out as the game means them to.
 - A plant you touch gives way in its leaves; its stem and root stay. Beside a bush, a character's hair no longer swells.
 - With WoW's `specular` set to 0, the water stayed the game's own and lamps did not light the ground. Both have the effects now.
@@ -93,4 +97,4 @@ The first start after the update prepares new shaders in the background. For som
 
 ## Credits
 
-See [Project](README.md#project) in the README.
+See [Project](https://github.com/paokkerkir/comfyatmosphere-redux#project) in the README.
