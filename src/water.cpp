@@ -4547,13 +4547,25 @@ namespace
     // water, and by then it may have set that draw's states. The water flashed pale now and then in Ashenvale (the
     // owner): our water part drawn under another draw's states was culled or failed the depth test, and the client's
     // own water showed. Taken at the run's first chunk, set for our draws, the client's put back after.
-    const D3DRENDERSTATETYPE kRunStates[] = {
+    constexpr D3DRENDERSTATETYPE kRunStates[] = {
         D3DRS_CULLMODE, D3DRS_FILLMODE, D3DRS_SCISSORTESTENABLE, D3DRS_CLIPPLANEENABLE, D3DRS_SLOPESCALEDEPTHBIAS,
         D3DRS_MULTISAMPLEANTIALIAS, D3DRS_COLORWRITEENABLE, D3DRS_STENCILPASS, D3DRS_STENCILFAIL, D3DRS_STENCILZFAIL,
     };
     constexpr int kRunStateCount = sizeof(kRunStates) / sizeof(kRunStates[0]);
     DWORD         g_runStates[kRunStateCount];
     D3DVIEWPORT9  g_runViewport = {};
+    // The client's own clip planes, as they were at the run's first chunk (2026-12-28, the owner: at some angles the whole
+    // sea, or a wedge of it with its tip at the middle of the screen, was the game's). It cuts what it draws at a building's
+    // openings with planes through the camera. For its own water, drawn without a vertex shader, Direct3D reads them in the
+    // world; with one, as ours is, in clip space: the same numbers cut the screen in straight lines through its middle.
+    float         g_runPlanes[6][4] = {};
+
+    // The planes in use for the held chunks, a bit each (kRunStates[3]).
+    DWORD RunClip()
+    {
+        static_assert(kRunStates[3] == D3DRS_CLIPPLANEENABLE, "kRunStates");
+        return g_runStates[3] & 0x3F;
+    }
 
     void ReleasePending(PendingChunk& p)
     {
@@ -4743,7 +4755,15 @@ static void FinishChangedWaterRun(IDirect3DDevice9* dev, const WaterChunk& c)
 {
     const auto& first = g_pending.front();
     D3DVIEWPORT9 vp = {};
-    if (c.city != first.c.city || c.pool != first.c.pool || memcmp(c.proj, &first.proj, sizeof(first.proj)) ||
+    DWORD clip = 0;
+    dev->lpVtbl->GetRenderState(dev, D3DRS_CLIPPLANEENABLE, &clip);
+    bool planes = (clip & 0x3F) != RunClip();
+    for (DWORD i = 0; i < 6 && !planes; ++i)
+    {
+        float p[4];
+        planes = (clip & (1u << i)) && (FAILED(dev->lpVtbl->GetClipPlane(dev, i, p)) || memcmp(p, g_runPlanes[i], sizeof(p)));
+    }
+    if (planes || c.city != first.c.city || c.pool != first.c.pool || memcmp(c.proj, &first.proj, sizeof(first.proj)) ||
         memcmp(c.view, &first.view, sizeof(first.view)) ||
         (SUCCEEDED(dev->lpVtbl->GetViewport(dev, &vp)) && memcmp(&vp, &g_runViewport, sizeof(vp))))
         WaterFlush(dev);
@@ -4847,6 +4867,9 @@ void WaterAfterDraw(IDirect3DDevice9* dev, const WaterChunk& c, WaterDrawFn draw
     {
         for (int i = 0; i < kRunStateCount; ++i)
             d->GetRenderState(dev, kRunStates[i], &g_runStates[i]);
+        for (DWORD i = 0; i < 6; ++i)
+            if (RunClip() & (1u << i))
+                d->GetClipPlane(dev, i, g_runPlanes[i]);
         d->GetViewport(dev, &g_runViewport);
     }
     g_pending.push_back(p);
@@ -4954,8 +4977,24 @@ void WaterFlush(IDirect3DDevice9* dev)
     D3DMATRIX viewProj, inverse;
     Mul(first.view, first.proj, viewProj);
     memcpy(g_ssrVP, &viewProj, sizeof(g_ssrVP));   // this batch's camera, for Water Reflections
-    if (Invert(viewProj, inverse))
+    const bool inverted = Invert(viewProj, inverse);
+    if (inverted)
         memcpy(g_psc + 340, &inverse, sizeof(inverse));
+    // The run's clip planes in clip space (see g_runPlanes); the client's own back at the end.
+    const DWORD clipBits = RunClip();
+    float oldPlanes[6][4] = {};
+    if (clipBits && !inverted)
+        d->SetRenderState(dev, D3DRS_CLIPPLANEENABLE, 0);
+    for (DWORD i = 0; i < 6; ++i)
+        if (inverted && (clipBits & (1u << i)))
+        {
+            d->GetClipPlane(dev, i, oldPlanes[i]);
+            float q[4];
+            for (int r = 0; r < 4; ++r)
+                q[r] = inverse.m[r][0] * g_runPlanes[i][0] + inverse.m[r][1] * g_runPlanes[i][1] +
+                       inverse.m[r][2] * g_runPlanes[i][2] + inverse.m[r][3] * g_runPlanes[i][3];
+            d->SetClipPlane(dev, i, q);
+        }
     g_place = !first.c.city ? 0 : first.c.pool ? 2 : 1;
     g_poolColour = first.c.pool;
     SetFrameState(dev);
@@ -5194,6 +5233,8 @@ void WaterFlush(IDirect3DDevice9* dev)
             d->SetRenderState(dev, D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
             d->SetRenderState(dev, D3DRS_DEPTHBIAS, 0);
             d->SetPixelShader(dev, SurfacePs());   // the bodies' pass left its own
+            if (clipBits)
+                d->SetRenderState(dev, D3DRS_CLIPPLANEENABLE, 0);   // its turned depth is not what the planes are for
             for (const PendingChunk& p : g_pending)
             {
                 const float x = p.world.m[3][0], y = p.world.m[3][1];   // its corner from the camera; it reaches 33.3 yards back
@@ -5211,6 +5252,8 @@ void WaterFlush(IDirect3DDevice9* dev)
             }
             if (skipBodies)
                 d->SetRenderState(dev, D3DRS_STENCILENABLE, TRUE);
+            if (clipBits && inverted)
+                d->SetRenderState(dev, D3DRS_CLIPPLANEENABLE, clipBits);
         }
     }
 
@@ -5235,6 +5278,9 @@ void WaterFlush(IDirect3DDevice9* dev)
         d->SetRenderState(dev, zs[i], oz[i]);
     for (int i = 0; i < kRunStateCount; ++i)
         d->SetRenderState(dev, kRunStates[i], runOld[i]);
+    for (DWORD i = 0; i < 6; ++i)
+        if (inverted && (clipBits & (1u << i)))
+            d->SetClipPlane(dev, i, oldPlanes[i]);
     d->SetViewport(dev, &vpOld);
     if (skipBodies)
         for (int i = 0; i < kStencilCount; ++i)
@@ -5483,8 +5529,9 @@ float4 gScr : register(c5);        // 1 / width, 1 / height
 float4 gLvS : register(c6);        // the level texture's first point (x, y), 1 / cell, 1 / cells
 float4 gCamS : register(c7);       // the camera in the world
 float4 gOp  : register(c8);        // the stage's colour and alpha: 0 texture x colour, 1 texture, 2 colour;
-                                   // z 1 with the depth before the water
-struct I { float4 col : COLOR0; float2 uv : TEXCOORD0; };
+                                   // z 1 with the depth before the water; w 1 with the game's fog
+float4 gFogS : register(c9);       // the game's fog colour
+struct I { float4 col : COLOR0; float2 uv : TEXCOORD0; float fog : FOG; };
 // Yards above the water of the point the world's depth shows at uv (-10000 under no water: dry).
 float AboveWater(float2 uv)
 {
@@ -5526,6 +5573,9 @@ float4 main(I i, float2 vpos : VPOS) : COLOR
     h = min(h, AboveWater(uv + float2(0.0,  2.0) * gScr.xy));
     h = min(h, AboveWater(uv + float2(0.0, -2.0) * gScr.xy));
     clip(h - 0.1);   // the ground behind it under the water, or the water itself: ours draws the rain there
+    // The game's fog, which a ps_3_0 shader goes without (2026-12-28): it fades the splashes from 70 to 75 yards into the
+    // grey its blend does nothing with. Without it those it hides were drawn, bright.
+    rgb = lerp(gFogS.rgb, saturate(rgb), gOp.w > 0.5 ? saturate(i.fog) : 1.0);
     return float4(rgb, a);
 }
 )HLSL";
@@ -5538,7 +5588,7 @@ float4 main(I i, float2 vpos : VPOS) : COLOR
         IDirect3DPixelShader9* ps = nullptr;
         IDirect3DBaseTexture9* tex[3] = {};
         DWORD samp[3][5] = {};
-        float c[9 * 4] = {};
+        float c[10 * 4] = {};
     } g_rainSplashSaved;
 
     constexpr DWORD kRainSplashSamplers[3] = { 12, 13, 14 };
@@ -5602,9 +5652,9 @@ bool WaterRainSplashBegin(IDirect3DDevice9* dev)
         for (int k = 0; k < 5; ++k)
             d->GetSamplerState(dev, kRainSplashSamplers[s], kRainSplashSampStates[k], &sv.samp[s][k]);
     }
-    d->GetPixelShaderConstantF(dev, 0, sv.c, 9);
+    d->GetPixelShaderConstantF(dev, 0, sv.c, 10);
 
-    float k[9 * 4] = {};
+    float k[10 * 4] = {};
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c)
             k[r * 4 + c] = inv.m[r][c];
@@ -5617,7 +5667,12 @@ bool WaterRainSplashBegin(IDirect3DDevice9* dev)
     if (under && (FAILED(under->lpVtbl->GetLevelDesc(under, 0, &ud)) || ud.Width != dd.Width || ud.Height != dd.Height))
         under = nullptr;   // another size: the level test alone
     k[32] = StageOp(cop, ca1, ca2); k[33] = StageOp(aop, aa1, aa2); k[34] = under ? 1.0f : 0.0f;
-    d->SetPixelShaderConstantF(dev, 0, k, 9);
+    DWORD fogOn = 0, fogC = 0;
+    d->GetRenderState(dev, D3DRS_FOGENABLE, &fogOn);
+    d->GetRenderState(dev, D3DRS_FOGCOLOR, &fogC);
+    k[35] = fogOn ? 1.0f : 0.0f;
+    k[36] = ((fogC >> 16) & 255) / 255.0f; k[37] = ((fogC >> 8) & 255) / 255.0f; k[38] = (fogC & 255) / 255.0f;
+    d->SetPixelShaderConstantF(dev, 0, k, 10);
     d->SetTexture(dev, kRainSplashSamplers[0], reinterpret_cast<IDirect3DBaseTexture9*>(depth));
     d->SetTexture(dev, kRainSplashSamplers[1], reinterpret_cast<IDirect3DBaseTexture9*>(g_level));
     d->SetTexture(dev, kRainSplashSamplers[2], reinterpret_cast<IDirect3DBaseTexture9*>(under));
@@ -5648,7 +5703,7 @@ void WaterRainSplashEnd(IDirect3DDevice9* dev)
             d->SetSamplerState(dev, kRainSplashSamplers[s], kRainSplashSampStates[k], sv.samp[s][k]);
         if (sv.tex[s]) sv.tex[s]->lpVtbl->Release(sv.tex[s]);
     }
-    d->SetPixelShaderConstantF(dev, 0, sv.c, 9);
+    d->SetPixelShaderConstantF(dev, 0, sv.c, 10);
     if (sv.ps) sv.ps->lpVtbl->Release(sv.ps);
     sv = RainSplashSaved();
 }
@@ -5966,6 +6021,9 @@ void WaterFrameEnd(IDirect3DDevice9* dev)
             "the depth copy %s", g_pCount, g_pFirst, g_pLast,
             g_pCount ? g_pLast - g_pFirst + 1 - g_pCount : 0, g_foamDraws,
             !WaterWanted() ? "not wanted (the foam is off)" : g_copyOk ? "worked" : "failed");
+        Log("water: the client's clip planes at the last run: 0x%X; 0 (%.3f %.3f %.3f %.3f) 1 (%.3f %.3f %.3f %.3f)", RunClip(),
+            g_runPlanes[0][0], g_runPlanes[0][1], g_runPlanes[0][2], g_runPlanes[0][3], g_runPlanes[1][0], g_runPlanes[1][1],
+            g_runPlanes[1][2], g_runPlanes[1][3]);
         std::string verts;
         for (const auto& v : g_pByVerts)
             verts += " " + std::to_string(v.second) + " x " + std::to_string(v.first);

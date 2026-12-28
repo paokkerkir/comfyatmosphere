@@ -4561,3 +4561,18 @@ texture's own order the ground had no puddles for seconds after a login, up to a
 tilt goes with the camera (1.23 to 1.79). Two lines, one dotted, thinner towards the middle, over everything, the character too. It adds light of
 the sky's colour. Not the swollen hair, not the streaks' blending, not the splashes; 630 views of the host show none. The probe (F12) now lists
 every blended draw after the 300th as `BLEND`: one taken with the line in view should name the draw.
+
+### The client's clip planes (2026-12-28, sixth build of 0.70)
+
+The owner: at some angles near Alah'Thalas the whole sea was the game's, and once a wedge of the screen with its tip on the
+character's head had none of our effects. The client sets user clip planes (`M2UserClipPlanes`), through the camera, and can
+leave them on. Direct3D reads them in the world for a draw without a vertex shader, in clip space for one with. The water pass
+took the client's `D3DRS_CLIPPLANEENABLE` over with the rest of its run states, so world planes cut our water along straight
+lines through the middle of the screen; full screen passes that did not clear the state were cut the same way.
+Now `WaterFlush` turns the run's planes into clip space with the inverse of view x projection, so ours ends where the game's
+does, and `ClipPlanesFor` (comfyatmos.cpp) turns them off for every other pass of ours and back on for the client's next draw.
+Tests: `CLIPT=1`, `CLIPT=2` and `CUT=1` with `cp.sh`: the fifth build changed 24 and 32 of 32 views, this one none.
+
+The rain splashes: our ps_3_0 shader went without the game's fog, which fades them between 70 and 75 yards into the grey its
+2x blend does nothing with. It reads oFog now (`fc3.sh`). Whether that was the owner's thin white line in rain is not known:
+no test here has shown the line.

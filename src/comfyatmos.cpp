@@ -618,6 +618,7 @@ namespace
     SetRTFn         g_oSetRT         = nullptr;
 
     StretchRectFn   g_oStretchRect   = nullptr;
+    DWORD           g_clipHeld       = 0;       // the client's clip planes, while they are off for us (ClipPlanesFor)
     bool            g_inPass         = false;   // our own passes: their calls stay out of the mirrors and the probe
 
     // ---------------------------------------------------------------------------------------------
@@ -1868,6 +1869,11 @@ namespace
             break;
         }
 
+        case D3DRS_CLIPPLANEENABLE:   // the client's new word on them, over what we hold (ClipPlanesFor)
+            if (!g_inPass)
+                g_clipHeld = 0;
+            break;
+
         case D3DRS_FOGSTART:
             g_fog.start = value; g_fog.haveStart = true;
             break;
@@ -2433,6 +2439,32 @@ namespace
         if (rt)  rt->lpVtbl->Release(rt);
         if (tex) tex->lpVtbl->Release(tex);
         if (ps)  ps->lpVtbl->Release(ps);
+    }
+
+    // The client's clip planes off for a pass of ours, and on again for its own next draw (2026-12-28). It leaves them on past
+    // the draws they are for. Through a vertex shader they are read in clip space, and planes through the camera then cut
+    // every full screen pass along straight lines through the middle of the screen. The water has its own way (WaterFlush).
+    void ClipPlanesFor(IDirect3DDevice9* dev, bool ours)
+    {
+        if (ours)
+        {
+            DWORD on = 0;
+            dev->lpVtbl->GetRenderState(dev, D3DRS_CLIPPLANEENABLE, &on);
+            if (on)
+            {
+                static bool said = false;
+                if (!said)
+                    Log("clip planes: the client leaves 0x%X on under a pass of ours (draw %u); off for ours", on, g_frameDraws);
+                said = true;
+                g_clipHeld = on;
+                g_oSetRS(dev, D3DRS_CLIPPLANEENABLE, 0);
+            }
+        }
+        else if (g_clipHeld)
+        {
+            g_oSetRS(dev, D3DRS_CLIPPLANEENABLE, g_clipHeld);
+            g_clipHeld = 0;
+        }
     }
 
     // The water's held chunks (water.cpp): drawn now, as a pass of ours, if any are held and this is not a pass.
@@ -3141,6 +3173,7 @@ namespace
 
     HRESULT STDMETHODCALLTYPE hkDrawPrimitive(IDirect3DDevice9* dev, D3DPRIMITIVETYPE prim, UINT sv, UINT pc)
     {
+        ClipPlanesFor(dev, g_inPass);
         if (!g_inWorld)
             return g_oDrawPrim(dev, prim, sv, pc);
         HookTimer timer;
@@ -3995,6 +4028,7 @@ namespace
     HRESULT STDMETHODCALLTYPE hkDrawIndexedPrimitive(IDirect3DDevice9* dev, D3DPRIMITIVETYPE prim, INT bvi,
                                                      UINT mvi, UINT nv, UINT si, UINT pc)
     {
+        ClipPlanesFor(dev, g_inPass);
         if (!g_inWorld)
             return g_oDrawIdxPrim(dev, prim, bvi, mvi, nv, si, pc);
         HookTimer timer;
@@ -4232,6 +4266,7 @@ namespace
     HRESULT STDMETHODCALLTYPE hkDrawPrimitiveUP(IDirect3DDevice9* dev, D3DPRIMITIVETYPE prim, UINT pc,
                                                 const void* data, UINT stride)
     {
+        ClipPlanesFor(dev, g_inPass);
         if (!g_inWorld)
             return g_oDrawPrimUP(dev, prim, pc, data, stride);
         FlushWater(dev);
@@ -4251,6 +4286,7 @@ namespace
                                                        UINT nv, UINT pc, const void* idx, D3DFORMAT fmt,
                                                        const void* data, UINT stride)
     {
+        ClipPlanesFor(dev, g_inPass);
         if (!g_inWorld)
             return g_oDrawIdxPrimUP(dev, prim, mvi, nv, pc, idx, fmt, data, stride);
         FlushWater(dev);
